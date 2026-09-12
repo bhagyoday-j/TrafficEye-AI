@@ -1,4 +1,4 @@
-# Mobile is Traffic Police
+# TrafficEye AI
 
 ## Overview
 **Mobile is Traffic Police** is an innovative project idea that transforms every smartphone user into a decentralized traffic police officer. By leveraging AI/ML technology and smartphone sensors, the app continuously monitors traffic, detects violations, and issues fines directly to offenders. Citizens who report violations earn a commission, creating a win–win system for both the government and the public.
