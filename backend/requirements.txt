@@ -1,0 +1,16 @@
+# ---- AI / CV ----
+ultralytics>=8.3.0            # YOLO11 detection + integrated ByteTrack tracking
+lap>=0.5.12                   # data association required by ByteTrack
+opencv-python>=4.10.0.84      # video reading / frame processing
+paddlepaddle>=3.0.0           # PaddleOCR backend (CPU build)
+paddleocr>=3.0.0              # number-plate OCR
+# easyocr>=1.7.0              # alternative OCR backend (spec name); install one of the two
+
+# ---- API ----
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9       # file upload parsing
+
+# ---- Storage / config ----
+python-dotenv>=1.0.0
+supabase>=2.5.0               # optional PostgreSQL backend for prototype

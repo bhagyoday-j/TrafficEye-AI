@@ -1,0 +1,127 @@
+<mxfile host="app.diagrams.net">
+  <diagram name="Page-1" id="_ZrUj-JvAM6Sf8Xkfwof">
+    <mxGraphModel dx="1717" dy="1037" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="800" pageHeight="750" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-10" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0;entryY=0;entryDx=0;entryDy=0;" target="cPaEolEY7jY1ntpI8DtM-1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="100" y="79" />
+              <mxPoint x="100" y="150" />
+              <mxPoint x="320" y="150" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-1" parent="1" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.mobile_client;" value="App/website" vertex="1">
+          <mxGeometry height="78" width="41" x="30" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-2" parent="1" style="shape=mxgraph.networks2.icon;aspect=fixed;fillColor=#EDEDED;strokeColor=#000000;gradientColor=#5B6163;network2IconShadow=1;network2bgFillColor=none;labelPosition=center;verticalLabelPosition=bottom;align=center;verticalAlign=top;network2Icon=mxgraph.networks2.cctv;network2IconXOffset=-0.0002;network2IconYOffset=-0.0355;network2IconW=1.0004;network2IconH=0.7279;" value="&#xa;Existing CCTV Cameras  &#xa;&#xa;" vertex="1">
+          <mxGeometry height="50" width="68.72" x="220" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-3" parent="1" style="verticalLabelPosition=bottom;aspect=fixed;html=1;shape=mxgraph.salesforce.iot;fillColor=none;strokeColor=none;" value="Smart IoT Traffic Camera" vertex="1">
+          <mxGeometry height="60" width="60" x="470" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-12" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=1;entryY=0;entryDx=0;entryDy=0;" target="cPaEolEY7jY1ntpI8DtM-1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="670" y="150" />
+              <mxPoint x="440" y="150" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-5" parent="1" style="shape=image;html=1;verticalAlign=top;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;imageAspect=0;aspect=fixed;image=https://icons.diagrams.net/assets/iot-devices/1/Drone.svg;" value="Drone Cameras" vertex="1">
+          <mxGeometry height="44.5" width="121.79" x="670" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-16" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="uq5tNDVecpyK4LFuOWPM-9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-6" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="AI Processing Engine" vertex="1">
+          <mxGeometry height="60" width="120" x="320" y="370" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-8" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="Notification Service" vertex="1">
+          <mxGeometry height="60" width="120" x="530" y="489" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-19" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="uq5tNDVecpyK4LFuOWPM-8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-21" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="uq5tNDVecpyK4LFuOWPM-10">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-9" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="Enforcement Engine and&lt;br&gt;Vehicle Owner Lookup" vertex="1">
+          <mxGeometry height="78" width="120" x="320" y="480" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-10" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="Analytics Service" vertex="1">
+          <mxGeometry height="60" width="120" x="320" y="600" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="Ingestion Service (Data Collection Layer)" vertex="1">
+          <mxGeometry height="60" width="120" x="320" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-4" parent="1" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#7AA116;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3_on_outposts_storage;" value="s3" vertex="1">
+          <mxGeometry height="50" width="50" x="170" y="250" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-15" edge="1" parent="1" source="cPaEolEY7jY1ntpI8DtM-5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="uq5tNDVecpyK4LFuOWPM-6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-5" parent="1" style="points=[];aspect=fixed;html=1;align=center;shadow=0;dashed=0;fillColor=#FF6A00;strokeColor=none;shape=mxgraph.alibaba_cloud.kafka;" value="Kafka" vertex="1">
+          <mxGeometry height="42" width="56.699999999999996" x="351.65" y="294" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-7" parent="1" style="text;whiteSpace=wrap;html=1;" value="&lt;span style=&quot;color: rgb(255, 255, 255); font-family: Helvetica; font-size: 12px; font-style: normal; font-variant-ligatures: normal; font-variant-caps: normal; font-weight: 400; letter-spacing: normal; orphans: 2; text-align: center; text-indent: 0px; text-transform: none; widows: 2; word-spacing: 0px; -webkit-text-stroke-width: 0px; white-space: normal; background-color: rgb(27, 29, 30); text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial; float: none; display: inline !important;&quot;&gt;Notification to vehicle owner&lt;/span&gt;" vertex="1">
+          <mxGeometry height="40" width="160" x="517" y="549" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-9" parent="1" style="sketch=0;aspect=fixed;pointerEvents=1;shadow=0;dashed=0;html=1;strokeColor=none;labelPosition=center;verticalLabelPosition=bottom;verticalAlign=top;align=center;fillColor=#00188D;shape=mxgraph.azure.laptop" value="Admin Dashboard Service" vertex="1">
+          <mxGeometry height="50" width="83.33" x="160" y="650" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-11" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.325;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-13" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.65;entryY=-0.05;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="398" y="70" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-14" edge="1" parent="1" source="cPaEolEY7jY1ntpI8DtM-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0.071;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-20" edge="1" parent="1" source="cPaEolEY7jY1ntpI8DtM-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.75;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-22" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-23" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;" value="Collected data db" vertex="1">
+          <mxGeometry height="69" width="90" x="517" y="250" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-24" edge="1" parent="1" source="cPaEolEY7jY1ntpI8DtM-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-23">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-25" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;" value="Owner db" vertex="1">
+          <mxGeometry height="69" width="56.7" x="183.3" y="515" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-26" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-25">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-27" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;" value="Analytics db" vertex="1">
+          <mxGeometry height="69" width="68.72" x="517" y="650" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-28" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-27">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-29" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;" value="Challan db" vertex="1">
+          <mxGeometry height="69" width="60" x="90" y="515" as="geometry" />
+        </mxCell>
+        <mxCell id="cPaEolEY7jY1ntpI8DtM-32" edge="1" parent="1" source="uq5tNDVecpyK4LFuOWPM-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.25;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" target="cPaEolEY7jY1ntpI8DtM-29">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="300" y="499.5" />
+              <mxPoint x="300" y="480" />
+              <mxPoint x="120" y="480" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

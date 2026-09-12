@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TrafficEye AI - Pipeline Test Console</title>
+</head>
+<body>
+  <h1>TrafficEye AI - Pipeline Test Console</h1>
+  <p>
+    <a href="/docs">OpenAPI docs</a> |
+    <a href="/api/v1/pipeline">pipeline JSON</a> |
+    <a href="/api/v1/challans">challans JSON</a> |
+    <a href="/health">health</a>
+  </p>
+
+  <hr>
+
+  <h2>1. Pipeline data contract</h2>
+  <p><button id="loadStages">Load stages</button></p>
+  <table id="stagesTable" border="1" cellpadding="4">
+    <thead>
+      <tr><th>#</th><th>Stage</th><th>Model</th><th>Input</th><th>Output</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <hr>
+
+  <h2>2. Analyze media</h2>
+  <form id="analyzeForm">
+    <p>
+      <label>Image or video: <input type="file" id="file" accept="image/*,video/*" required></label>
+    </p>
+    <p>
+      <label>GPS: <input type="text" id="gps" value="19.78,74.47" size="24"></label>
+      <label>Timestamp (optional): <input type="text" id="timestamp" placeholder="2026-09-11 10:35" size="20"></label>
+    </p>
+    <p>
+      <label>Max video frames: <input type="number" id="maxFrames" value="0" min="0"></label>
+      <label>Frame stride: <input type="number" id="stride" value="2" min="1"></label>
+      <small>(video only - 0 = scan the entire video; a higher stride is faster but may skip the violation)</small>
+    </p>
+    <p><button type="submit" id="analyzeBtn">Run pipeline</button></p>
+  </form>
+
+  <p id="status"><em>Idle.</em></p>
+  <p id="summary"></p>
+
+  <h3>Cases</h3>
+  <div id="cases"><em>No run yet.</em></div>
+
+  <h3>Raw response</h3>
+  <pre id="raw">-</pre>
+
+  <hr>
+
+  <h2>3. Stored challans</h2>
+  <p>
+    <button id="loadChallans">Refresh challans</button>
+    <label>status filter:
+      <select id="statusFilter">
+        <option value="">all</option>
+        <option value="VERIFIED">VERIFIED</option>
+        <option value="REJECTED">REJECTED</option>
+      </select>
+    </label>
+  </p>
+  <div id="challans"><em>Not loaded.</em></div>
+
+<script>
+"use strict";
+
+const IMAGE_EXT = [".jpg", ".jpeg", ".png", ".bmp", ".webp"];
+
+function setStatus(text, isError) {
+  const el = document.getElementById("status");
+  el.innerHTML = isError ? "<strong>Error:</strong> " + escapeHtml(text) : escapeHtml(text);
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function extname(name) {
+  const i = name.lastIndexOf(".");
+  return i === -1 ? "" : name.slice(i).toLowerCase();
+}
+
+// ---------------------------------------------------------------- stages ---
+document.getElementById("loadStages").addEventListener("click", async () => {
+  try {
+    const data = await getJson("/api/v1/pipeline");
+    const tbody = document.querySelector("#stagesTable tbody");
+    tbody.innerHTML = "";
+    data.stages.forEach((stage, index) => {
+      const row = tbody.insertRow();
+      [index + 1, stage.stage, stage.model, stage.input, stage.output].forEach(value => {
+        row.insertCell().textContent = value;
+      });
+    });
+    setStatus(`Loaded ${data.stages.length} pipeline stages.`);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+});
+
+// --------------------------------------------------------------- analyze ---
+document.getElementById("analyzeForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const file = document.getElementById("file").files[0];
+  if (!file) { setStatus("Pick an image or a video first.", true); return; }
+
+  const isImage = IMAGE_EXT.includes(extname(file.name));
+  const form = new FormData();
+  form.append("file", file);
+  form.append("gps", document.getElementById("gps").value);
+  const timestamp = document.getElementById("timestamp").value;
+  if (timestamp) form.append("timestamp", timestamp);
+
+  let endpoint = "/api/v1/analyze/frame";
+  if (!isImage) {
+    endpoint = "/api/v1/analyze/video";
+    form.append("max_frames", document.getElementById("maxFrames").value);
+    form.append("stride", document.getElementById("stride").value);
+  }
+
+  const button = document.getElementById("analyzeBtn");
+  button.disabled = true;
+  setStatus(`Running the pipeline on "${file.name}" via ${endpoint} ... this can take a while for video.`);
+  const started = performance.now();
+
+  try {
+    const response = await fetch(endpoint, { method: "POST", body: form });
+    const text = await response.text();
+    if (!response.ok) throw new Error(response.status + " " + response.statusText + " - " + text);
+    const data = JSON.parse(text);
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    setStatus(`${data.count} case(s) from "${file.name}" in ${seconds}s.`);
+    document.getElementById("raw").textContent = JSON.stringify(data, null, 2);
+    renderSummary(data.summary, data.cases);
+    renderCases(data.cases);
+    loadChallans();
+  } catch (error) {
+    setStatus(error.message, true);
+    document.getElementById("summary").textContent = "";
+    document.getElementById("raw").textContent = "-";
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// Explains *why* a run produced no cases, which is otherwise impossible to
+// tell apart from a broken detector.
+function renderSummary(summary, cases) {
+  const host = document.getElementById("summary");
+  if (!summary) { host.textContent = ""; return; }
+
+  const parts = [
+    summary.frames_scanned + " frame(s) scanned",
+    summary.vehicles_tracked + " vehicle(s) tracked",
+    summary.violations_raised + " violation(s) raised",
+    summary.cases_created + " case(s) (" + summary.cases_verified + " verified, " + summary.cases_rejected + " rejected)",
+  ];
+  if (summary.skipped_by_cooldown) parts.push(summary.skipped_by_cooldown + " skipped by cooldown");
+  if (summary.imgsz) parts.push("inference size " + summary.imgsz);
+
+  let hint = "";
+  if (summary.frames_scanned === 0) {
+    hint = "Nothing was read from this file - is it a valid image/video?";
+  } else if (summary.vehicles_tracked === 0) {
+    hint = "No vehicle was detected. The vehicle detector is the limit here: " +
+      "try a sharper, closer or better-lit frame, or raise IMGSZ_MAX for small/distant vehicles.";
+  } else if (summary.violations_raised === 0) {
+    hint = "Vehicles were tracked but no rule fired - e.g. every rider was wearing a helmet. " +
+      "This is the correct result for compliant traffic.";
+  } else if (cases.length === 0) {
+    hint = "Violations were raised but no case survived; check the cooldown setting.";
+  } else if (summary.cases_verified === 0) {
+    hint = "Cases were created but all were REJECTED - see the reasons column " +
+      "(usually an unreadable plate because no OCR engine is installed).";
+  }
+
+  host.innerHTML = "<strong>Run summary:</strong> " + escapeHtml(parts.join(", ")) +
+    (hint ? "<br><em>" + escapeHtml(hint) + "</em>" : "");
+}
+
+function renderCases(cases) {
+  const host = document.getElementById("cases");
+  if (!cases || cases.length === 0) {
+    host.innerHTML = "<em>No case was created for this media - see the run summary above for why.</em>";
+    return;
+  }
+  const table = document.createElement("table");
+  table.border = "1";
+  table.cellPadding = "4";
+  table.innerHTML = "<thead><tr><th>Case</th><th>Vehicle</th><th>Plate</th><th>Violation</th>" +
+    "<th>Status</th><th>Confidences</th><th>GPS / time</th><th>Input (as uploaded)</th><th>Evidence</th>" +
+    "</tr></thead><tbody></tbody>";
+  const tbody = table.querySelector("tbody");
+
+  cases.forEach(item => {
+    const row = tbody.insertRow();
+    row.insertCell().textContent = item.case_id;
+    row.insertCell().textContent = item.vehicle_type;
+    row.insertCell().textContent = item.plate || "(unreadable)";
+    row.insertCell().textContent = item.violation;
+    row.insertCell().textContent = item.status + (item.reasons && item.reasons.length ? " - " + item.reasons.join("; ") : "");
+    row.insertCell().textContent = Object.entries(item.confidences || {})
+      .map(([key, value]) => key + "=" + Number(value).toFixed(2)).join(", ");
+    row.insertCell().textContent = item.gps + " / " + item.time;
+
+    renderInputFrame(row.insertCell(), item, item.case_id);
+    renderEvidence(row.insertCell(), item, item.case_id);
+  });
+
+  host.innerHTML = "";
+  host.appendChild(table);
+}
+
+// The untouched frame the pipeline actually analysed. Showing it beside the
+// annotated proof is how a reviewer confirms the evidence came from the media
+// they uploaded, rather than from an earlier run.
+function renderInputFrame(cell, item, caseId) {
+  const frameUrl = item.frame_url || siblingEvidenceUrl(item.proof, "frame.jpg");
+  if (!frameUrl || item.frame_available === false) {
+    const note = document.createElement("em");
+    note.textContent = "input frame not stored";
+    cell.appendChild(note);
+    return;
+  }
+  const img = document.createElement("img");
+  img.src = frameUrl;
+  img.width = 200;
+  img.alt = "input frame for " + caseId;
+  attachImageFallback(img, "input frame missing");
+  cell.appendChild(img);
+  cell.appendChild(document.createElement("br"));
+  const link = document.createElement("a");
+  link.href = frameUrl;
+  link.target = "_blank";
+  link.textContent = "open";
+  cell.appendChild(link);
+}
+
+// Shows the zoomed vehicle crop (readable at any frame size) plus a link to the
+// full frame. Renders an explicit "missing" note instead of a broken image when
+// the file was pruned from disk after the record was written.
+function renderEvidence(cell, item, caseId) {
+  const cropUrl = item.crop_available === false ? null : item.crop_url;
+  const proofUrl = item.proof_url || pathToEvidenceUrl(item.proof);
+  const proofMissing = !proofUrl || item.proof_available === false;
+
+  if (cropUrl) {
+    const crop = document.createElement("img");
+    crop.src = cropUrl;
+    crop.width = 240;
+    crop.alt = "vehicle crop for " + caseId;
+    attachImageFallback(crop, "crop image missing");
+    cell.appendChild(crop);
+    cell.appendChild(document.createElement("br"));
+  }
+
+  if (proofMissing) {
+    const note = document.createElement("em");
+    note.textContent = "proof image missing on disk";
+    cell.appendChild(note);
+    return;
+  }
+
+  const link = document.createElement("a");
+  link.href = proofUrl;
+  link.target = "_blank";
+  link.textContent = "full frame";
+  cell.appendChild(link);
+
+  if (!cropUrl) {
+    cell.appendChild(document.createElement("br"));
+    const proof = document.createElement("img");
+    proof.src = proofUrl;
+    proof.width = 320;
+    proof.alt = "proof for " + caseId;
+    attachImageFallback(proof, "proof image missing");
+    cell.appendChild(proof);
+  }
+}
+
+function attachImageFallback(img, message) {
+  img.onerror = function () {
+    const note = document.createElement("em");
+    note.textContent = message;
+    if (img.parentNode) img.parentNode.replaceChild(note, img);
+  };
+}
+
+// -------------------------------------------------------------- challans ---
+document.getElementById("loadChallans").addEventListener("click", loadChallans);
+
+async function loadChallans() {
+  const host = document.getElementById("challans");
+  const status = document.getElementById("statusFilter").value;
+  try {
+    const data = await getJson("/api/v1/challans" + (status ? "?status=" + encodeURIComponent(status) : ""));
+    if (data.records.length === 0) {
+      host.innerHTML = "<em>No challans stored yet.</em>";
+      return;
+    }
+    const table = document.createElement("table");
+    table.border = "1";
+    table.cellPadding = "4";
+    table.innerHTML = "<thead><tr><th>Case</th><th>Vehicle</th><th>Plate</th><th>Violation</th>" +
+      "<th>Status</th><th>GPS</th><th>Time</th><th>JSON</th><th>Input</th><th>Evidence</th>" +
+      "</tr></thead><tbody></tbody>";
+    const tbody = table.querySelector("tbody");
+
+    data.records.forEach(record => {
+      const row = tbody.insertRow();
+      row.insertCell().textContent = record.case_id;
+      row.insertCell().textContent = record.vehicle_type;
+      row.insertCell().textContent = record.plate || "(unreadable)";
+      row.insertCell().textContent = record.violation;
+      row.insertCell().textContent = record.status;
+      row.insertCell().textContent = record.gps;
+      row.insertCell().textContent = record.time;
+      const detailCell = row.insertCell();
+      const detailLink = document.createElement("a");
+      detailLink.href = "/api/v1/challans/" + encodeURIComponent(record.case_id);
+      detailLink.target = "_blank";
+      detailLink.textContent = "JSON";
+      detailCell.appendChild(detailLink);
+
+      renderInputFrame(row.insertCell(), record, record.case_id);
+      renderEvidence(row.insertCell(), record, record.case_id);
+    });
+
+    host.innerHTML = "";
+    host.appendChild(table);
+    setStatus(`Listed ${data.records.length} challan(s).`);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+// Fallback for records written before proof_url existed.
+function pathToEvidenceUrl(path) {
+  if (!path) return null;
+  const parts = String(path).replace(/\\/g, "/").split("/");
+  const index = parts.lastIndexOf("evidence");
+  return index === -1 ? null : "/evidence/" + parts.slice(index + 1).join("/");
+}
+
+// Any other file in the same case folder, e.g. frame.jpg next to proof.jpg.
+function siblingEvidenceUrl(path, filename) {
+  if (!path) return null;
+  const parts = String(path).replace(/\\/g, "/").split("/");
+  parts.pop();
+  const index = parts.lastIndexOf("evidence");
+  return index === -1 ? null : "/evidence/" + parts.slice(index + 1).join("/") + "/" + filename;
+}
+
+// ----------------------------------------------------------------- utils ---
+async function getJson(url) {
+  const response = await fetch(url);
+  const text = await response.text();
+  if (!response.ok) throw new Error(response.status + " " + response.statusText + " - " + text);
+  return JSON.parse(text);
+}
+
+document.getElementById("loadStages").click();
+loadChallans();
+</script>
+</body>
+</html>

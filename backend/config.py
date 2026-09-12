@@ -1,0 +1,177 @@
+"""Central configuration for the TrafficEye AI pipeline.
+
+All tunables (weights, thresholds, paths) live here so every stage of the
+pipeline reads from a single source of truth.  Values can be overridden with
+environment variables (loaded from ``backend/.env``).
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# --------------------------------------------------------------------------- #
+# Paths
+# --------------------------------------------------------------------------- #
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+MODELS_DIR = BASE_DIR / "models"
+UPLOADS_DIR = BASE_DIR / "uploads"
+EVIDENCE_DIR = BASE_DIR / "evidence"
+DATABASE_DIR = BASE_DIR / "database"
+CHALLANS_DIR = DATABASE_DIR / "challans"
+CHALLAN_DB_PATH = CHALLANS_DIR / "challans.db"
+
+
+def _ensure_dirs() -> None:
+    for directory in (MODELS_DIR, UPLOADS_DIR, EVIDENCE_DIR, CHALLANS_DIR):
+        directory.mkdir(parents=True, exist_ok=True)
+
+
+_ensure_dirs()
+
+
+def _first_existing(*candidates: Path) -> Path | None:
+    """Return the first candidate that exists on disk (``None`` otherwise)."""
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+# --------------------------------------------------------------------------- #
+# Settings
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Settings:
+    """Runtime settings resolved from disk + environment."""
+
+    # --- model weights -----------------------------------------------------
+    vehicle_weights: Path
+    helmet_weights: Path | None
+    plate_weights: Path | None
+
+    # --- detection ---------------------------------------------------------
+    vehicle_conf: float = 0.35
+    vehicle_iou: float = 0.45
+    # 0 = auto: scale inference with the frame size so small/distant vehicles in
+    # 1080p phone video survive detection. A positive value pins it.
+    imgsz: int = 0
+    imgsz_max: int = 960
+    device: str | None = None
+
+    # --- tracking (ByteTrack ships with ultralytics) -----------------------
+    tracker_config: str = "bytetrack.yaml"
+    track_cooldown_frames: int = 150
+
+    # --- video scanning ----------------------------------------------------
+    # 0 = scan the whole video (a truncated scan is the classic reason a
+    # violation later in the clip is never found).
+    video_max_frames: int = 0
+    video_stride: int = 2
+
+    # --- helmet detection --------------------------------------------------
+    # The checkpoint is only trusted as a *detector* here; final acceptance is
+    # gated by verify_helmet_conf, so a modest threshold raises recall without
+    # issuing weak challans.
+    helmet_conf: float = 0.30
+    helmet_imgsz: int = 0  # 0 = use the checkpoint's own inference resolution
+    # Grow the vehicle box before handing it to the helmet model: a bare bike
+    # crop letterboxes the rider's head down to a few pixels and the checkpoint
+    # then finds nothing at all.
+    helmet_pad: float = 0.30
+    # Also run the helmet model over the whole frame, so vehicles that are tiny
+    # in a wide shot can still be judged. Costs one extra pass per vehicle.
+    helmet_frame_scan: bool = True
+
+    # --- plate detection ---------------------------------------------------
+    plate_conf: float = 0.40
+    plate_imgsz: int = 0  # 0 = use the checkpoint's own inference resolution
+
+    # --- OCR ---------------------------------------------------------------
+    ocr_engine: str = "auto"  # auto | paddleocr | easyocr | none
+    ocr_min_chars: int = 6
+
+    # --- verification thresholds ------------------------------------------
+    verify_vehicle_conf: float = 0.50
+    verify_helmet_conf: float = 0.60
+    verify_plate_conf: float = 0.60
+
+    # --- evidence ----------------------------------------------------------
+    default_gps: str = "0.000000,0.000000"
+
+    # --- storage -----------------------------------------------------------
+    supabase_url: str | None = None
+    supabase_key: str | None = None
+
+    @property
+    def challan_db_path(self) -> Path:
+        return CHALLAN_DB_PATH
+
+    @property
+    def evidence_dir(self) -> Path:
+        return EVIDENCE_DIR
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        vehicle_weights = _first_existing(
+            MODELS_DIR / os.getenv("VEHICLE_WEIGHTS", "yolo11n.pt"),
+            BASE_DIR / "yolo11n.pt",
+            MODELS_DIR / "yolo11s.pt",
+        )
+        if vehicle_weights is None:
+            # Keep a path even when weights are missing so the error is explicit
+            # at load time rather than at construction time.
+            vehicle_weights = BASE_DIR / "yolo11n.pt"
+
+        helmet_weights = _first_existing(
+            MODELS_DIR / os.getenv("HELMET_WEIGHTS", "helmet.pt"),
+            MODELS_DIR / "helmet_yolo11.pt",
+            MODELS_DIR / "yolo11n-helmet.pt",
+        )
+        plate_weights = _first_existing(
+            MODELS_DIR / os.getenv("PLATE_WEIGHTS", "plate.pt"),
+            MODELS_DIR / "number_plate.pt",
+            MODELS_DIR / "license_plate.pt",
+        )
+
+        return cls(
+            vehicle_weights=vehicle_weights,
+            helmet_weights=helmet_weights,
+            plate_weights=plate_weights,
+            vehicle_conf=_env_float("VEHICLE_CONF", 0.35),
+            vehicle_iou=_env_float("VEHICLE_IOU", 0.45),
+            imgsz=int(_env_float("IMGSZ", 0)),
+            imgsz_max=int(_env_float("IMGSZ_MAX", 960)),
+            device=os.getenv("DEVICE") or None,
+            tracker_config=os.getenv("TRACKER_CONFIG", "bytetrack.yaml"),
+            track_cooldown_frames=int(_env_float("TRACK_COOLDOWN_FRAMES", 150)),
+            video_max_frames=int(_env_float("VIDEO_MAX_FRAMES", 0)),
+            video_stride=int(_env_float("VIDEO_STRIDE", 2)),
+            helmet_conf=_env_float("HELMET_CONF", 0.30),
+            helmet_imgsz=int(_env_float("HELMET_IMGSZ", 0)),
+            helmet_pad=_env_float("HELMET_PAD", 0.30),
+            helmet_frame_scan=os.getenv("HELMET_FRAME_SCAN", "1").strip().lower() not in ("0", "false", "no"),
+            plate_conf=_env_float("PLATE_CONF", 0.40),
+            plate_imgsz=int(_env_float("PLATE_IMGSZ", 0)),
+            ocr_engine=os.getenv("OCR_ENGINE", "auto"),
+            verify_vehicle_conf=_env_float("VERIFY_VEHICLE_CONF", 0.50),
+            verify_helmet_conf=_env_float("VERIFY_HELMET_CONF", 0.60),
+            verify_plate_conf=_env_float("VERIFY_PLATE_CONF", 0.60),
+            default_gps=os.getenv("DEFAULT_GPS", "0.000000,0.000000"),
+            supabase_url=os.getenv("SUPABASE_URL") or None,
+            supabase_key=os.getenv("SUPABASE_KEY") or None,
+        )
+
+
+settings = Settings.from_env()

@@ -1,0 +1,37 @@
+<mxfile host="app.diagrams.net">
+  <diagram name="Page-1" id="_ZrUj-JvAM6Sf8Xkfwof">
+    <mxGraphModel dx="1212" dy="732" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-1" parent="1" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.mobile_client;" value="App/website" vertex="1">
+          <mxGeometry height="78" width="41" x="30" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-2" parent="1" style="shape=mxgraph.networks2.icon;aspect=fixed;fillColor=#EDEDED;strokeColor=#000000;gradientColor=#5B6163;network2IconShadow=1;network2bgFillColor=none;labelPosition=center;verticalLabelPosition=bottom;align=center;verticalAlign=top;network2Icon=mxgraph.networks2.cctv;network2IconXOffset=-0.0002;network2IconYOffset=-0.0355;network2IconW=1.0004;network2IconH=0.7279;" value="&#xa;Existing CCTV Cameras  &#xa;&#xa;" vertex="1">
+          <mxGeometry height="50" width="68.72" x="220" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-3" parent="1" style="verticalLabelPosition=bottom;aspect=fixed;html=1;shape=mxgraph.salesforce.iot;fillColor=none;strokeColor=none;" value="Smart IoT Traffic Camera" vertex="1">
+          <mxGeometry height="60" width="60" x="470" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-5" parent="1" style="shape=image;html=1;verticalAlign=top;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;imageAspect=0;aspect=fixed;image=https://icons.diagrams.net/assets/iot-devices/1/Drone.svg;" value="Drone Cameras" vertex="1">
+          <mxGeometry height="44.5" width="121.79" x="670" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-6" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="AI Processing Engine" vertex="1">
+          <mxGeometry height="60" width="120" x="320" y="240" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-7" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="Challan Engine" vertex="1">
+          <mxGeometry height="60" width="120" x="320" y="480" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-8" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="Enforcement Engine" vertex="1">
+          <mxGeometry height="60" width="120" x="320" y="360" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-9" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="&#xa;Vehicle Owner Lookup&#xa;&#xa;" vertex="1">
+          <mxGeometry height="60" width="120" x="320" y="600" as="geometry" />
+        </mxCell>
+        <mxCell id="uq5tNDVecpyK4LFuOWPM-10" parent="1" style="rounded=1;whiteSpace=wrap;html=1;" value="Notification to owner" vertex="1">
+          <mxGeometry height="60" width="120" x="320" y="720" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,28 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Weights / datasets (downloaded or trained; large)
+models/*.pt
+training/data/*
+!training/data/.gitkeep
+
+# Runtime artifacts
+uploads/*
+!uploads/.gitkeep
+evidence/*
+!evidence/.gitkeep
+database/challans/*
+!database/challans/.gitkeep
+
+# Env / secrets
+.env
+
+# Vendored reference code
+third_party/
+
+# OS
+.DS_Store
+Thumbs.db
