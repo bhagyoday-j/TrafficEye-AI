@@ -6,17 +6,50 @@ Run from the ``backend`` directory::
 """
 from __future__ import annotations
 
+import logging
+import os
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from api.auth import router as auth_router
 from api.routes import router
+from api.stream import router as stream_router
 from config import BASE_DIR, EVIDENCE_DIR
 from services.pipeline import TrafficViolationPipeline
 
 STATIC_DIR = BASE_DIR / "static"
 INDEX_FILE = STATIC_DIR / "index.html"
+
+#: Third-party loggers that are chatty at INFO and say nothing about this app.
+NOISY_LOGGERS = ("matplotlib", "PIL", "urllib3", "paddle", "paddlex", "httpx", "asyncio")
+
+
+def configure_logging() -> None:
+    """Make application log records visible.
+
+    Uvicorn configures only its own loggers (``uvicorn``, ``uvicorn.error``,
+    ``uvicorn.access``) and leaves the root logger at ``WARNING`` with no handler.
+    Every ``logger.info`` in this codebase was therefore dropped, which made a
+    live stream that received no frames indistinguishable from one that received
+    frames and simply found no vehicle - the exact question an operator asks.
+
+    ``LOG_LEVEL`` sets the threshold; the default is ``INFO``.
+    """
+    level = getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO)
+    root = logging.getLogger()
+    if not any(isinstance(handler, logging.StreamHandler) for handler in root.handlers):
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", "%H:%M:%S"))
+        root.addHandler(handler)
+    root.setLevel(level)
+    for name in NOISY_LOGGERS:
+        logging.getLogger(name).setLevel(max(level, logging.WARNING))
+
+
+configure_logging()
 
 
 class NoStoreStaticFiles(StaticFiles):
@@ -49,7 +82,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth_router)
 app.include_router(router)
+app.include_router(stream_router)
 
 # Proof images written by the evidence generator are exposed read-only so the
 # test console (and any future review UI) can render them.

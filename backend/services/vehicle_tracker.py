@@ -85,10 +85,16 @@ class VehicleTracker:
         detector: VehicleDetector | None = None,
         tracker_config: str | None = None,
         cfg: Settings | None = None,
+        use_model_tracker: bool = True,
     ) -> None:
         self.cfg = cfg or default_settings
         self.detector = detector or VehicleDetector(cfg=self.cfg)
         self.tracker_config = tracker_config or self.cfg.tracker_config
+        # ByteTrack keeps its per-video state on the *shared* model predictor
+        # (``persist=True``), so two concurrent streams using it would overwrite
+        # each other's track ids. A live session therefore opts out and uses the
+        # purely in-process IoU tracker, which is isolated per instance.
+        self.use_model_tracker = use_model_tracker
         # Offset fallback ids so they never collide with ByteTrack ids.
         self._fallback = _IouTracker(id_offset=900_000)
 
@@ -99,6 +105,8 @@ class VehicleTracker:
     def reset(self) -> None:
         """Forget all track state (start a new video/stream)."""
         self._fallback = _IouTracker(id_offset=900_000)
+        if not self.use_model_tracker:
+            return
         predictor = getattr(self.model, "predictor", None)
         trackers = getattr(predictor, "trackers", None)
         if trackers:
@@ -108,13 +116,16 @@ class VehicleTracker:
                     reset()
 
     def update(self, frame: np.ndarray) -> list[TrackedVehicle]:
-        """Run detection + ByteTrack on a frame and return tracked vehicles."""
+        """Run detection + tracking on a frame and return tracked vehicles."""
         if frame is None or getattr(frame, "size", 0) == 0:
             return []
 
         class_ids = self.detector.class_ids
         if not class_ids:
             return []
+
+        if not self.use_model_tracker:
+            return self._update_without_model_tracker(frame)
 
         results = self.model.track(
             source=frame,
@@ -159,4 +170,21 @@ class VehicleTracker:
             TrackedVehicle(track_id=int(track_id), cls=cls, confidence=conf, bbox=bbox)
             for bbox, cls, conf, track_id in rows
             if track_id is not None
+        ]
+
+    def _update_without_model_tracker(self, frame: np.ndarray) -> list[TrackedVehicle]:
+        """Stateless detection + IoU association, isolated to this instance.
+
+        Used by the live stream, where several sessions share one loaded model and
+        ByteTrack's ``persist=True`` state would otherwise leak between them.
+        """
+        detections = self.detector.detect(frame)
+        if not detections:
+            self._fallback.update([])
+            return []
+
+        ids = self._fallback.update([detection.bbox for detection in detections])
+        return [
+            TrackedVehicle(track_id=track_id, cls=detection.cls, confidence=detection.confidence, bbox=detection.bbox)
+            for detection, track_id in zip(detections, ids)
         ]

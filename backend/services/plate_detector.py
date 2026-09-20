@@ -6,9 +6,12 @@ Input contract
 Output contract
     ``{"plate_bbox": [200, 150, 320, 200], "confidence": 0.94}``
 
-A fine-tuned checkpoint at ``models/plate.pt`` is used when present.  Otherwise
-the detector falls back to classical CV: an edge -> contour search that keeps
-wide, rectangular, high-solidity regions, which is where number plates live.
+A fine-tuned checkpoint at ``models/plate.pt`` is used when present, and its
+answer is authoritative even at low confidence.  Only when the checkpoint finds
+nothing at all does the detector fall back to classical CV: an edge -> contour
+search that keeps wide, rectangular, high-solidity regions, which is where
+number plates live.  The two never compete on confidence - see
+:data:`MODEL_FLOOR` for why that mattered.
 """
 from __future__ import annotations
 
@@ -22,6 +25,18 @@ from config import Settings, settings as default_settings
 from services.contracts import PlateDetection
 
 logger = logging.getLogger(__name__)
+
+#: A checkpoint detection outranks the contour search down to this confidence.
+#:
+#: The heuristic scores its guesses generously (``0.35 + 0.5 * score``), so
+#: letting the two back-ends compete on confidence alone let a fabricated box
+#: replace a genuine checkpoint detection - and at ``0.755`` that guess also
+#: cleared ``verify_plate_conf``, i.e. the *wrong* box was the one a challan
+#: could have been issued on.  A trained detector reporting a plate weakly is
+#: still evidence; a contour rectangle is a guess.  The checkpoint is therefore
+#: consulted down to this floor, and the verifier remains the gate on whether
+#: the resulting challan is enforceable.
+MODEL_FLOOR = 0.05
 
 
 class PlateDetector:
@@ -54,12 +69,17 @@ class PlateDetector:
 
     # -- public API --------------------------------------------------------
     def detect(self, vehicle_crop: np.ndarray) -> PlateDetection | None:
-        """Return the most likely plate box *relative to the crop*, or ``None``."""
+        """Return the most likely plate box *relative to the crop*, or ``None``.
+
+        The checkpoint is asked first and wins on *any* detection it reports,
+        however weak; the contour search only answers when there is no
+        checkpoint, or the checkpoint found nothing (see :data:`MODEL_FLOOR`).
+        """
         if vehicle_crop is None or vehicle_crop.size == 0:
             return None
 
         if self.has_model:
-            detection = self._detect_with_model(vehicle_crop)
+            detection = self._detect_with_model(vehicle_crop, conf=MODEL_FLOOR)
             if detection is not None:
                 return detection
         return self._detect_with_heuristic(vehicle_crop)
@@ -78,10 +98,17 @@ class PlateDetector:
         return vehicle_crop[y1:y2, x1:x2]
 
     # -- back-ends ---------------------------------------------------------
-    def _detect_with_model(self, crop: np.ndarray) -> PlateDetection | None:
+    def _detect_with_model(self, crop: np.ndarray, conf: float | None = None) -> PlateDetection | None:
+        """Ask the checkpoint, returning its highest-confidence box.
+
+        ``conf`` overrides ``plate_conf`` as the threshold handed to the model.
+        Use :data:`MODEL_FLOOR` when the result is only used to decide between
+        the two back-ends, and ``plate_conf`` when it will be acted on directly.
+        """
         # When no size is configured we omit ``imgsz`` so the checkpoint's own
         # training resolution is used.
-        kwargs: dict = {"source": crop, "conf": self.conf, "device": self.cfg.device, "verbose": False}
+        threshold = self.conf if conf is None else conf
+        kwargs: dict = {"source": crop, "conf": threshold, "device": self.cfg.device, "verbose": False}
         if self.cfg.plate_imgsz:
             kwargs["imgsz"] = self.cfg.plate_imgsz
         try:

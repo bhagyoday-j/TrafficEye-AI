@@ -1,0 +1,66 @@
+# --------------------------------------------------------------------------- #
+# Secrets / environment
+# --------------------------------------------------------------------------- #
+.env
+.env.*
+!.env.example
+
+# --------------------------------------------------------------------------- #
+# Python (backend; also guards stray venvs/caches elsewhere)
+# backend/.gitignore repeats these for its own tree
+# --------------------------------------------------------------------------- #
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# --------------------------------------------------------------------------- #
+# Node / Next.js (frontend; frontend/.gitignore repeats these)
+# --------------------------------------------------------------------------- #
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.vercel
+
+# --------------------------------------------------------------------------- #
+# Model weights - large, downloaded via backend/scripts/download_models.py
+# --------------------------------------------------------------------------- #
+*.pt
+*.onnx
+*.engine
+
+# --------------------------------------------------------------------------- #
+# Runtime artifacts (evidence, uploads, databases)
+# backend/.gitignore covers its own tree; these guard accidental copies elsewhere
+# --------------------------------------------------------------------------- #
+uploads/
+evidence/
+*.db
+*.sqlite3
+
+# --------------------------------------------------------------------------- #
+# Logs / temp
+# --------------------------------------------------------------------------- #
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --------------------------------------------------------------------------- #
+# Local tool state
+# .kilo/ is agent/session state; .traficeye/ is a reserved local dir
+# --------------------------------------------------------------------------- #
+.kilo/
+.traficeye/
+
+# --------------------------------------------------------------------------- #
+# OS / editor
+# --------------------------------------------------------------------------- #
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

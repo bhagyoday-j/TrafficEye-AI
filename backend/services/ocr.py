@@ -98,19 +98,36 @@ def normalize_plate(text: str, min_chars: int = 6) -> tuple[str, bool]:
     return (variants[-1][1] if variants else cleaned), False
 
 
+#: PaddlePaddle 3.x runs its oneDNN path for these models through the new PIR
+#: executor, which raises ``ConvertPirAttribute2RuntimeAttribute not support
+#: [pir::ArrayAttribute<pir::DoubleAttribute>]`` on every ``predict`` call.
+#: The engine still *constructs* with oneDNN enabled - only inference dies - so
+#: this cannot be left to the caller to discover.  Plate crops are tiny, so the
+#: lost oneDNN acceleration is irrelevant next to reading nothing at all.
+PADDLE_DISABLE_MKLDNN = True
+
+
 def build_paddleocr(langs: list[str] | None = None) -> Any:
     """Construct a PaddleOCR reader across the 2.x and 3.x APIs.
 
     PaddleOCR 3.x renamed ``use_angle_cls`` to ``use_textline_orientation`` and
     dropped ``show_log``, so every plausible argument set is tried in turn and
     the real errors are reported together if all of them fail.
+
+    ``enable_mkldnn`` is only passed when it is known to be accepted; a build
+    that rejects it is tried last, unsuppressed, so the flag itself can never be
+    the reason nothing works.
     """
     from paddleocr import PaddleOCR
 
     lang = (langs or ["en"])[0]
+    anti_mkldnn = {"enable_mkldnn": False} if PADDLE_DISABLE_MKLDNN else {}
     attempts: list[dict] = [
-        {"lang": lang, "use_textline_orientation": True},
-        {"lang": lang, "use_angle_cls": True},
+        {"lang": lang, "use_textline_orientation": True, **anti_mkldnn},
+        {"lang": lang, "use_angle_cls": True, **anti_mkldnn},
+        {"lang": lang, **anti_mkldnn},
+        # Last resort: an older/newer build with a different signature, or one
+        # whose oneDNN path is not affected.
         {"lang": lang},
     ]
     errors: list[str] = []
@@ -138,6 +155,70 @@ class PlateOCR:
         if self._reader_engine:
             return self._reader_engine
         return self._detect_engine()[0]
+
+    def availability(self) -> dict[str, Any]:
+        """Whether the selected engine can actually run, without building it.
+
+        ``engine_name`` is not a health signal on its own: ``paddleocr`` imports
+        cleanly while PaddleX refuses to construct its OCR pipeline because a
+        *metadata-only* dependency is absent, so the failure only surfaces much
+        later as "plate not recognised" on every case. This resolves the same gate
+        PaddleX applies, which is cheap - unlike constructing the engine, which
+        downloads models.
+        """
+        engine = self.engine_name
+        if engine == "unavailable":
+            return {
+                "engine": "unavailable",
+                "available": False,
+                "hint": (
+                    "No OCR engine is installed, so no plate can be read and every case "
+                    "will be rejected. Install one with `python scripts/install_ocr.py`, "
+                    "or install easyocr and set OCR_ENGINE=easyocr."
+                ),
+            }
+
+        if engine == "paddleocr":
+            blocker = self._paddlex_blocker()
+            if blocker:
+                return {
+                    "engine": engine,
+                    "available": False,
+                    "hint": (
+                        f"PaddleOCR cannot start: missing {blocker}. PaddleX refuses to build "
+                        "its OCR pipeline without them, so every plate is unreadable. Run "
+                        "`python scripts/install_ocr.py` to see the details."
+                    ),
+                }
+
+        return {"engine": engine, "available": True, "hint": ""}
+
+    @staticmethod
+    def _paddlex_blocker() -> str:
+        """The PaddleX dependencies whose absence stops the OCR pipeline.
+
+        PaddleX enables a pipeline only when *every* dependency of one of its
+        extras is importable, and it resolves those by distribution metadata. The
+        classic trap is ``opencv-contrib-python``: ``opencv-python`` provides the
+        same ``cv2`` module, but PaddleX looks the distribution up by name, finds
+        nothing, and refuses to start.
+        """
+        try:  # pragma: no cover - depends on the installed PaddleX layout
+            from paddlex.utils.deps import EXTRAS, is_dep_available, is_extra_available
+        except Exception:  # noqa: BLE001 - PaddleX is an optional dependency
+            return ""
+
+        try:
+            if is_extra_available("ocr") or is_extra_available("ocr-core"):
+                return ""
+            missing: list[str] = []
+            for extra in ("ocr", "ocr-core"):
+                for dep in EXTRAS.get(extra, []):
+                    if not is_dep_available(dep) and dep not in missing:
+                        missing.append(dep)
+            return ", ".join(missing) or "an unlisted PaddleX dependency"
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _detect_engine(self) -> tuple[str, Callable[[], Any] | None]:
         """Pick an engine without importing both heavy back-ends."""

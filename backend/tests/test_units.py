@@ -148,6 +148,124 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(verdict.status, "REJECTED")
         self.assertTrue(any("format" in reason for reason in verdict.reasons))
 
+    def test_a_confident_read_verifies_despite_a_weak_plate_box(self) -> None:
+        """Regression: gating on the detector's confidence rejected correct reads.
+
+        The bundled ``plate.pt`` reports ~0.40 on a clean Indian plate that the
+        reader then returns exactly at 0.97. Judging the plate stage on the box
+        left every real capture REJECTED with "plate confidence 0.40 < 0.60".
+        """
+        record = self._record("MH12DE5678", {"vehicle": 0.91, "helmet": 0.88, "plate": 0.40, "ocr": 0.97})
+        verdict = self.engine.verify(record)
+        self.assertEqual(verdict.status, "VERIFIED", verdict.reasons)
+        self.assertEqual(verdict.reasons, [])
+
+    def test_rejected_on_weak_ocr_confidence(self) -> None:
+        record = self._record("MH12DE5678", {"vehicle": 0.91, "helmet": 0.88, "plate": 0.90, "ocr": 0.30})
+        verdict = self.engine.verify(record)
+        self.assertEqual(verdict.status, "REJECTED")
+        self.assertTrue(any("OCR confidence" in reason for reason in verdict.reasons))
+
+    def test_rejected_when_no_plate_box_was_located(self) -> None:
+        record = self._record("MH12DE5678", {"vehicle": 0.91, "helmet": 0.88, "plate": 0.0, "ocr": 0.97})
+        verdict = self.engine.verify(record)
+        self.assertEqual(verdict.status, "REJECTED")
+        self.assertTrue(any("no plate located" in reason for reason in verdict.reasons))
+
+
+class AuthTests(unittest.TestCase):
+    """The dashboard needs an authenticated reviewer before a fine is issued."""
+
+    def test_token_round_trips_with_its_role(self) -> None:
+        from api.auth import create_token, decode_token
+
+        token, expires_in = create_token("officer@example.in", "traffic_officer")
+        claims = decode_token(token)
+        self.assertEqual(claims["sub"], "officer@example.in")
+        self.assertEqual(claims["role"], "traffic_officer")
+        self.assertEqual(expires_in, 8 * 60 * 60)
+
+    def test_tampered_token_is_rejected(self) -> None:
+        from fastapi import HTTPException
+
+        from api.auth import create_token, decode_token
+
+        token, _ = create_token("officer@example.in", "traffic_officer")
+        payload = token.split(".")[1]
+        forged = f"{token.split('.')[0]}.{payload}.{'A' * 40}"
+        with self.assertRaises(HTTPException) as caught:
+            decode_token(forged)
+        self.assertEqual(caught.exception.status_code, 401)
+
+    def test_login_rejects_a_wrong_password(self) -> None:
+        from fastapi import HTTPException
+
+        from api.auth import LoginRequest, login
+
+        with self.assertRaises(HTTPException):
+            login(LoginRequest(email="admin@traficeye.local", password="wrong"))
+
+    def test_login_issues_a_token_for_the_configured_account(self) -> None:
+        from api.auth import LoginRequest, admin_email, login
+
+        response = login(LoginRequest(email=admin_email(), password="traficeye-admin"))
+        self.assertEqual(response["token_type"], "bearer")
+        self.assertTrue(response["access_token"])
+        self.assertEqual(response["user"]["email"], admin_email())
+        self.assertIn(response["user"]["role"], ("super_admin", "traffic_officer", "analyst"))
+
+
+class ReviewEndpointTests(unittest.TestCase):
+    """A challan is only enforceable after an officer approves it."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.store = ChallanStore(db_path=root / "challans.db", json_dir=root)
+        self._previous = None
+
+    def tearDown(self) -> None:
+        self.store.close()
+        self._tmp.cleanup()
+
+    def _record(self, case_id: str, status: str = "REJECTED") -> dict:
+        return EvidenceRecord(
+            case_id=case_id,
+            track_id=1,
+            vehicle_type="motorcycle",
+            violation=NO_HELMET,
+            plate="MH17AB1234",
+            gps="19.78,74.47",
+            time="2026-09-11 10:35",
+            proof="proof.jpg",
+            status=status,
+            confidences={"vehicle": 0.97, "helmet": 0.96, "plate": 0.95, "ocr": 0.95},
+        ).to_record()
+
+    def test_approve_records_the_reviewer_and_status(self) -> None:
+        self.store.save(self._record("CASE001"))
+        updated = self.store.review("CASE001", "approve", reviewer="officer@example.in", note="clear plate")
+        self.assertIsNotNone(updated)
+        assert updated is not None
+        self.assertEqual(updated["status"], "APPROVED")
+        self.assertEqual(updated["reviewed_by"], "officer@example.in")
+        self.assertEqual(updated["review_note"], "clear plate")
+        self.assertTrue(updated["reviewed_at"])
+        # The decision is persisted, not just returned.
+        stored = self.store.get("CASE001")
+        assert stored is not None
+        self.assertEqual(stored["status"], "APPROVED")
+        self.assertEqual(stored["reviewed_by"], "officer@example.in")
+
+    def test_reject_sets_rejected(self) -> None:
+        self.store.save(self._record("CASE001"))
+        updated = self.store.review("CASE001", "reject", reviewer="officer@example.in")
+        assert updated is not None
+        self.assertEqual(updated["status"], "REJECTED")
+
+    def test_reviewing_an_unknown_case_returns_none(self) -> None:
+        self.assertIsNone(self.store.review("CASE404", "approve", reviewer="officer@example.in"))
+
 
 class StorageTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -343,6 +461,97 @@ class PlateDetectorHeuristicTests(unittest.TestCase):
         assert detection is not None
         x1, y1, x2, y2 = detection.plate_bbox
         self.assertGreater(x2 - x1, y2 - y1)  # plate must be wider than tall
+
+
+class PlateDetectorModelPrecedenceTests(unittest.TestCase):
+    """Regression: a trained detection must not be replaced by a contour guess.
+
+    The heuristic scores its guesses generously (0.35-0.85), so on a real photo a
+    fabricated box outscored - and replaced - the checkpoint's genuine detection.
+    At 0.755 it also cleared ``verify_plate_conf``, meaning the *guess* was the
+    box a challan could have been issued on.
+    """
+
+    @staticmethod
+    def _box(conf: float, xyxy: list):
+        import types
+
+        # ``.tolist()`` mirrors the torch tensor the real checkpoint returns.
+        return types.SimpleNamespace(
+            conf=[conf],
+            xyxy=[types.SimpleNamespace(tolist=lambda: list(xyxy))],
+        )
+
+    def _detector(self, boxes: list) -> PlateDetector:
+        """A detector whose checkpoint returns canned ``boxes``, loading no weights."""
+        import types
+
+        with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as handle:
+            self.addCleanup(os.unlink, handle.name)
+            weights = Path(handle.name)
+
+        detector = PlateDetector(weights=weights)
+        self.assertTrue(detector.has_model, "the stubbed checkpoint must look installed")
+
+        class StubModel:
+            def predict(self, **kwargs):  # noqa: ANN003, ANN201
+                return [types.SimpleNamespace(boxes=boxes)]
+
+        detector._model = StubModel()  # type: ignore[assignment]
+        return detector
+
+    @staticmethod
+    def _plate_like_crop() -> np.ndarray:
+        """A crop the contour search *would* report on, to prove it was not used."""
+        crop = np.full((400, 500, 3), 90, dtype=np.uint8)
+        cv2.rectangle(crop, (120, 250), (400, 320), (245, 245, 245), -1)
+        cv2.rectangle(crop, (120, 250), (400, 320), (20, 20, 20), 3)
+        return crop
+
+    def test_weak_checkpoint_box_beats_the_contour_search(self) -> None:
+        detector = self._detector([self._box(0.13, [458, 336, 605, 396])])
+        detection = detector.detect(self._plate_like_crop())
+        self.assertIsNotNone(detection)
+        assert detection is not None
+        self.assertEqual(detection.method, "model")
+        self.assertAlmostEqual(detection.confidence, 0.13, places=4)
+        self.assertEqual(tuple(detection.plate_bbox), (458, 336, 605, 396))
+
+    def test_contour_search_still_answers_when_the_checkpoint_finds_nothing(self) -> None:
+        detector = self._detector([])
+        detection = detector.detect(self._plate_like_crop())
+        self.assertIsNotNone(detection)
+        assert detection is not None
+        self.assertEqual(detection.method, "heuristic")
+
+
+class PaddleReaderArgumentsTests(unittest.TestCase):
+    """Regression: PaddleOCR must be built with oneDNN disabled.
+
+    PaddlePaddle 3.x raises ``ConvertPirAttribute2RuntimeAttribute not support
+    [pir::ArrayAttribute<pir::DoubleAttribute>]`` from its oneDNN path on every
+    ``predict`` call for these models - while construction succeeds. A reader
+    built with default arguments therefore reads no plate, ever, and no import
+    check or availability probe reveals it.
+    """
+
+    def test_reader_is_built_with_onednn_disabled(self) -> None:
+        import sys
+        import types
+        import unittest.mock
+
+        from services import ocr as ocr_module
+
+        captured: list[dict] = []
+        stub = types.ModuleType("paddleocr")
+        stub.PaddleOCR = lambda **kwargs: captured.append(kwargs) or object()  # type: ignore[attr-defined]
+
+        with unittest.mock.patch.dict(sys.modules, {"paddleocr": stub}):
+            ocr_module.build_paddleocr(["en"])
+
+        self.assertTrue(captured, "PaddleOCR should have been constructed once")
+        self.assertIs(captured[0].get("enable_mkldnn"), False)
+        self.assertEqual(captured[0].get("lang"), "en")
 
 
 class HelmetModelViewTests(unittest.TestCase):

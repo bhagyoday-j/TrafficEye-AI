@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 
 from config import Settings, settings as default_settings
-from services.contracts import EvidenceRecord
+from services.contracts import EvidenceRecord, HelmetResult, TrackedVehicle, ViolationEvent
 from services.evidence_generator import EvidenceGenerator
 from services.helmet_detector import HelmetDetector
 from services.ocr import PlateOCR
@@ -144,53 +144,76 @@ class TrafficViolationPipeline:
                 self.stats.skipped_by_cooldown += 1
                 continue
 
-            # 3. helmet verdict on the vehicle crop
-            helmet = self.helmet_detector.detect(frame, vehicle.bbox, vehicle.cls)
-
-            # 4. rule engine
-            violations = self.rules.evaluate(vehicle, helmet)
+            # 3 + 4. helmet verdict, then the rules that depend on it
+            helmet, violations = self.evaluate_vehicle(frame, vehicle)
             if not violations:
                 continue
-            violation = violations[0]
             self.stats.violations_raised += 1
 
-            # 5 + 6. plate detection and OCR on the vehicle crop
-            vehicle_crop, _ = crop_region(frame, vehicle.bbox)
-            plate = self.plate_detector.detect(vehicle_crop) if vehicle_crop is not None else None
-            ocr_result = None
-            if plate is not None:
-                plate_crop = self.plate_detector.crop_plate(vehicle_crop, plate)
-                if plate_crop is not None:
-                    ocr_result = self.ocr.read(plate_crop)
-
-            # 7. evidence
-            record: EvidenceRecord = self.evidence.generate(
-                frame=frame,
-                vehicle=vehicle,
-                violation=violation,
-                helmet=helmet,
-                plate=plate,
-                ocr=ocr_result,
-                case_id=self.store.next_case_id(),
-                gps=gps,
-                timestamp=timestamp,
-            )
-
-            # 8. verification
-            verdict = self.verifier.verify(record)
-            record.status = verdict.status
-            record.reasons = verdict.reasons
-
-            saved = self.store.save(record.to_record())
+            saved = self.build_case(frame, vehicle, helmet, violations[0], gps=gps, timestamp=timestamp)
             records.append(saved)
             self._reported[vehicle.track_id] = frame_index
             self.stats.cases_created += 1
-            if record.status == "VERIFIED":
+            if saved["status"] == "VERIFIED":
                 self.stats.cases_verified += 1
             else:
                 self.stats.cases_rejected += 1
 
         return records
+
+    # -- stages shared with the live stream --------------------------------
+    def evaluate_vehicle(
+        self,
+        frame: np.ndarray,
+        vehicle: TrackedVehicle,
+    ) -> tuple[HelmetResult, list[ViolationEvent]]:
+        """Stages 3 + 4: the helmet verdict and every violation it triggers.
+
+        Split out from :meth:`process_frame` because the live stream needs the
+        per-vehicle verdict to draw an overlay on *every* frame, while a stored
+        challan (with its plate, OCR and evidence) is only built on demand.
+        """
+        helmet = self.helmet_detector.detect(frame, vehicle.bbox, vehicle.cls)
+        return helmet, self.rules.evaluate(vehicle, helmet)
+
+    def build_case(
+        self,
+        frame: np.ndarray,
+        vehicle: TrackedVehicle,
+        helmet: HelmetResult,
+        violation: ViolationEvent,
+        gps: str | None = None,
+        timestamp: datetime | str | None = None,
+    ) -> dict[str, Any]:
+        """Stages 5-8 for one vehicle: plate, OCR, evidence, verification, storage.
+
+        This is the only path that writes a challan, so a live preview can run
+        the cheap stages continuously without filling the evidence directory.
+        """
+        vehicle_crop, _ = crop_region(frame, vehicle.bbox)
+        plate = self.plate_detector.detect(vehicle_crop) if vehicle_crop is not None else None
+        ocr_result = None
+        if plate is not None:
+            plate_crop = self.plate_detector.crop_plate(vehicle_crop, plate)
+            if plate_crop is not None:
+                ocr_result = self.ocr.read(plate_crop)
+
+        record: EvidenceRecord = self.evidence.generate(
+            frame=frame,
+            vehicle=vehicle,
+            violation=violation,
+            helmet=helmet,
+            plate=plate,
+            ocr=ocr_result,
+            case_id=self.store.next_case_id(),
+            gps=gps,
+            timestamp=timestamp,
+        )
+
+        verdict = self.verifier.verify(record)
+        record.status = verdict.status
+        record.reasons = verdict.reasons
+        return self.store.save(record.to_record())
 
     # -- whole video -------------------------------------------------------
     def process_video(

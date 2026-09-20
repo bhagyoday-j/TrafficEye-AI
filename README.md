@@ -1,131 +1,292 @@
-# TrafficEye AI
+# TrafficEye AI - Mobile is Traffic Police
 
-## Overview
-**Mobile is Traffic Police** is an innovative project idea that transforms every smartphone user into a decentralized traffic police officer. By leveraging AI/ML technology and smartphone sensors, the app continuously monitors traffic, detects violations, and issues fines directly to offenders. Citizens who report violations earn a commission, creating a win–win system for both the government and the public.
+An AI-powered traffic violation detection platform for India. Footage is analysed
+by a chain of detection models, a violation is turned into a case with an evidence
+package, and a traffic officer reviews it in the dashboard before anything is
+issued.
 
-## Features
-- 📱 **Citizen-powered monitoring** using smartphones.  
-- 🎥 **Continuous video capture** to detect traffic violations.  
-- 🔎 **AI-based number plate recognition** for accurate identification.  
-- 💰 **Commission system**: 10% to the reporter, 90% to the government.  
-- 🌍 **Scalable solution** for cities, towns, and rural areas.  
+Detection currently covers **NO_HELMET** and **TRIPLE_RIDING**.
 
-## AI Pipeline (backend)
+**Compliance:** the platform never issues a fine by itself. It produces a
+violation report with evidence and pushes it to an officer review workflow -
+`REJECTED` until a traffic officer or admin approves it. Every review records who
+decided and when.
 
-The backend implements the full violation-detection pipeline:
+---
+
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| `backend/` | The AI engine and the HTTP API the dashboard talks to (FastAPI) |
+| `frontend/` | The Next.js 15 / React 19 dashboard - live detection, evidence review, analytics |
+| `doc/` | Project specification, high-level design and the AI pipeline data contract |
+| `backend/models/` | Model weights (git-ignored, fetched by a script) |
+| `backend/evidence/` | Evidence artifacts written per case (git-ignored) |
+
+---
+
+## The AI pipeline
 
 ```
-Video -> Vehicle Detector (YOLO11) -> Vehicle Tracker (ByteTrack)
-      -> Violation Detector (helmet + rules) -> Plate Detector -> OCR
-      -> Evidence Generator -> Verification Engine -> Challan
+frame → vehicle detector → tracker → helmet detector → rule engine
+      → plate detector → OCR → evidence generator → verification engine
 ```
 
-Each stage has an explicit input/output contract documented in
-[`doc/AI_PIPELINE_DATA_CONTRACT.md`](doc/AI_PIPELINE_DATA_CONTRACT.md) and coded in
-`backend/services/contracts.py`.
-
-### Models
-
-Every weight lives in `backend/models/` - the only weights directory the code
-reads from - and is fetched with:
-
-```bash
-cd backend
-python scripts/download_models.py --verify
-```
-
-| File | Stage | Classes |
+| Stage | Model | Input → Output |
 | --- | --- | --- |
-| `yolo11n.pt` | Vehicle detector (YOLO11) | COCO vehicles |
-| `helmet.pt` | Helmet detector | `With Helmet`, `Without Helmet` |
-| `plate.pt` | Number plate detector | `license_plate` |
+| 1 Vehicle detector | YOLO11 | frame → `{class, confidence, bbox}` |
+| 2 Vehicle tracker | ByteTrack | boxes → stable `track_id` |
+| 3 Helmet detector | fine-tuned YOLO11 (heuristic fallback) | vehicle crop → `{helmet, confidence, riders}` |
+| 4 Rule engine | rules | vehicle + helmet → `NO_HELMET` / `TRIPLE_RIDING` |
+| 5 Plate detector | fine-tuned YOLO11 (contour fallback) | vehicle crop → plate bbox |
+| 6 OCR | EasyOCR / PaddleOCR | plate crop → Indian registration number |
+| 7 Evidence generator | renderer | all metadata → `proof.jpg`, `crop.jpg`, `frame.jpg`, `plate.jpg` |
+| 8 Verification engine | thresholds | record + confidences → `VERIFIED` / `REJECTED` |
 
-`*.pt` is git-ignored (size), so run the script after cloning. Without them the
-pipeline still runs - helmet detection falls back to a skin-tone heuristic and
-plate detection to a contour search, each reporting `method: heuristic`.
+Each hand-off has an explicit contract in [`backend/services/contracts.py`](backend/services/contracts.py),
+documented in [`doc/AI_PIPELINE_DATA_CONTRACT.md`](doc/AI_PIPELINE_DATA_CONTRACT.md).
 
-### Run the API
+The rule engine raises a violation whenever a rule fires; the verification engine
+decides whether it is *provable*. Keeping those separate means a real violation is
+never silently dropped - it is reported with the reason it failed.
+
+### Evidence artifacts
+
+Per case, under `backend/evidence/<CASE_ID>/`:
+
+| File | Contents |
+| --- | --- |
+| `proof.jpg` | whole frame with the vehicle box, violation label and plate box |
+| `crop.jpg` | the same annotations zoomed on the vehicle - the readable view |
+| `frame.jpg` | the untouched input frame, for comparison against the proof |
+| `plate.jpg` | the raw plate crop handed to OCR |
+
+Evidence is served with caching disabled, and each case gets its own directory
+(`CASE001`, `CASE001-2`, …) so a reused id can never overwrite an earlier case.
+
+---
+
+## Backend
+
+### Run it
 
 ```bash
 cd backend
-python -m venv venv && source venv/Scripts/activate   # Windows Git Bash
+python -m venv venv && source venv/Scripts/activate     # Windows
 pip install -r requirements.txt
 cp .env.example .env
-python scripts/download_models.py
+python scripts/download_models.py --verify
 uvicorn main:app --reload
 ```
 
-Then open **http://127.0.0.1:8000/** for a plain-HTML test console
-(`backend/static/index.html`) that loads the pipeline contract, uploads an image
-or video, renders the cases with their evidence images, and lists stored challans.
-
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /` | Test console (plain HTML) |
-| `GET /api/v1/pipeline` | The eight-stage data contract |
-| `POST /api/v1/analyze/frame` | Analyse an uploaded image |
-| `POST /api/v1/analyze/video` | Analyse an uploaded video |
-| `GET /api/v1/challans` | List challan records |
-| `GET /api/v1/challans/{case_id}` | Fetch one challan |
-| `GET /evidence/{case_id}/crop.jpg` | Annotated zoom on the vehicle (the readable view) |
-| `GET /evidence/{case_id}/proof.jpg` | Full annotated frame |
-| `GET /evidence/{case_id}/frame.jpg` | The untouched input frame - compare it against `proof.jpg` to confirm the evidence came from the media you uploaded |
-
-### If something is not detected
-
-Every analyze response includes a `summary` explaining what the run did - e.g.
-`vehicles_tracked: 0` means the vehicle detector found nothing, while
-`violations_raised: 1, cases_rejected: 1` means it worked and the verification
-engine refused to issue the challan (the reasons are in the case). The console
-renders this above the results.
-
-Common causes and fixes:
-
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| `vehicles_tracked: 0` | Distant/small vehicles in a high-res frame | Raise `IMGSZ_MAX` (e.g. 1280) |
-| `vehicles_tracked: 0` | Poor light, blur, unusual angle | Detection quality is the model's limit - retrain on your footage |
-| Violation later in a video is missed | Scan truncated | Leave `max_frames` at `0` and lower the stride |
-| All cases `REJECTED`, reason "plate not recognised" | No OCR engine installed | `pip install easyocr` or `pip install paddleocr paddlepaddle` |
-| Rider without a helmet reported compliant, `method: heuristic` in the case | The helmet checkpoint found nothing on the crop, so the skin-tone fallback decided | Fixed: the checkpoint is now run over a padded vehicle region and the frame. If it still reports `heuristic`, raise `HELMET_PAD` or fine-tune `models/helmet.pt` |
-| `vehicles_tracked: 0` in a crowded or overhead traffic shot | COCO `yolo11n` is too small for dense scenes - verified: even `yolo11s` finds only a handful | Set `VEHICLE_WEIGHTS=yolo11s.pt`, or fine-tune the vehicle detector on your footage |
-| Proof image missing / blank in the console | Evidence file was pruned from `evidence/` after the record was written | Re-run the media; responses carry `proof_available` / `crop_available` so a missing file is reported instead of rendered |
-| Proof shows a photo you never uploaded | An older case's `proof.jpg` was being served from the browser cache, or from a case whose id was reused after the DB was cleared | Fixed: each case keeps its own `evidence/<CASE_ID>[-n]/` directory, and evidence is served `no-store`. Compare the **Input** column against the proof |
-
-### Run the pipeline from the CLI
+The service runs without `helmet.pt` / `plate.pt` (falling back to heuristics), but
+**without a working OCR engine every case is rejected** as an unreadable plate,
+because a challan that cannot name a vehicle is not enforceable.
 
 ```bash
-cd backend
-python scripts/run_pipeline.py --source uploads/traffic.mp4 --gps 19.78,74.47 --json
+python scripts/install_ocr.py --check     # can this machine read a plate?
 ```
+
+PaddleOCR needs two things this checkout does not give it by default, and both
+fail invisibly rather than loudly:
+
+1. **`opencv-contrib-python` must resolve by name.** `paddleocr` imports cleanly
+   while PaddleX refuses to build its OCR pipeline, because PaddleX resolves its
+   extras through distribution *metadata* and this checkout ships `opencv-python`,
+   which provides the same `cv2` module under a different distribution name.
+2. **oneDNN must be disabled.** PaddlePaddle 3.x raises
+   `ConvertPirAttribute2RuntimeAttribute not support
+   [pir::ArrayAttribute<pir::DoubleAttribute>]` from its PIR/oneDNN path on every
+   `predict` call for these models - while *construction* still succeeds. The
+   reader is therefore built with `enable_mkldnn=False` (see
+   `PADDLE_DISABLE_MKLDNN` in `services/ocr.py`). Plate crops are small, so the
+   lost acceleration costs nothing next to reading no plate at all.
+
+```bash
+python scripts/install_ocr.py           # install what is missing, then read a test plate
+python scripts/install_ocr.py --check   # report status only (does not read)
+```
+
+The installer handles (1) by installing the `opencv-contrib-python` build that
+matches your installed cv2 version, so nothing is downgraded; (2) is handled in
+code. It then **reads a rendered plate** instead of only building the engine,
+because building it proves nothing - which is exactly how a checkout that could
+not read a single plate reported "all OCR dependencies are present".
+
+```bash
+python scripts/install_ocr.py --with-opencv-contrib   # the flag that fixes (1)
+```
+
+pip has to rewrite `cv2/cv2.pyd` to do it, which fails while any process has cv2
+loaded, so stop the server first. Installing `easyocr` and setting
+`OCR_ENGINE=easyocr` avoids PaddleX's gate entirely if you prefer.
+
+The dashboard reports the same status: `/live` shows a banner when plates cannot
+be read, and `/api/v1/pipeline` returns it as `ocr`.
+
+### API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/auth/login` | Issue a dashboard token |
+| `GET` | `/api/v1/auth/me` | The signed-in account |
+| `GET` | `/api/v1/pipeline` | The eight-stage input/output contract |
+| `POST` | `/api/v1/analyze/frame` | Run the pipeline on one uploaded image |
+| `POST` | `/api/v1/analyze/video` | Run the pipeline on an uploaded video |
+| `GET` | `/api/v1/challans` | List cases with their evidence availability |
+| `GET` | `/api/v1/challans/{case_id}` | One case |
+| `POST` | `/api/v1/challans/{case_id}/review` | Officer approve / reject |
+| `WS` | `/api/v1/stream/detect` | Live detection: frames in, boxes and verdicts out |
+| `GET` | `/evidence/<CASE>/<file>` | Evidence images (no-store) |
+
+Authentication is a single environment-configured account (`ADMIN_EMAIL` /
+`ADMIN_PASSWORD`) issuing an HMAC-signed token; `super_admin` and `traffic_officer`
+may review a case, `analyst` is read-only. Swapping in a government identity
+provider means replacing `api/auth.py:current_user` - the routers already depend on it.
+
+### Configuration
+
+Everything is environment-driven; see [`backend/.env.example`](backend/.env.example).
+The values that most affect detection quality:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `VEHICLE_WEIGHTS` | `yolo11n.pt` | `yolo11s.pt` detects more in crowded or overhead scenes |
+| `IMGSZ_MAX` | `960` | raise to `1280` for small or distant vehicles |
+| `VEHICLE_CONF` | `0.35` | lower finds more, at the cost of false positives |
+| `HELMET_PAD` | `0.30` | context given to the helmet checkpoint |
+| `OCR_ENGINE` | `auto` | `paddleocr`, `easyocr` or `none` |
+| `VERIFY_*_CONF` | `0.50`–`0.60` | the bar a case must clear to be `VERIFIED` |
 
 ### Tests
 
 ```bash
 cd backend
-python -m unittest discover -s tests -t . -v
+python -m unittest discover -s tests -t .     # 56 tests
 ```
 
-Challans are stored in `database/challans/challans.db` (SQLite) with a JSON mirror per case and evidence images under `evidence/<CASE_ID>/` (`proof.jpg`, `crop.jpg`, `frame.jpg`, `plate.jpg`).
-
-## Problem Addressed
-- Lack of traffic police presence everywhere.  
-- Frequent rule violations leading to accidents.  
-- Insufficient proof for enforcement.  
-
-## Objectives
-- Reduce accidents and save lives.  
-- Encourage discipline and responsibility on roads.  
-- Empower citizens with incentives to participate.  
-
-## Future Scope
-- Integration with smart city infrastructure.  
-- Gamification features (leaderboards, badges).  
-- Expansion to detect pollution and vehicle fitness violations.  
-- Global adoption potential.  
-
-## Owner
-**Idea Owner:** Bhagyoday Jadhav  
-**Date of Conception:** 02/09/2026  
+Covers plate normalisation, the rule engine, verification, evidence rendering and
+storage, orchestration with stubbed models, the auth token and the review
+workflow. Runs without model weights and without an OCR engine.
 
 ---
+
+## Dashboard
+
+Next.js 15 · React 19 · TypeScript · Tailwind CSS 4 · React Query.
+
+| Screen | Purpose |
+| --- | --- |
+| `/login` | Sign in; the token is stored locally and re-attached to every request |
+| `/live` | **Live detection on your camera**, with boxes drawn over the video |
+| `/violations` | The case feed with status and plate filters |
+| `/violations/[caseId]` | Full case: confidences, GPS, evidence gallery, approve / reject |
+| `/violations/new` | Upload a frame and run the pipeline on demand |
+| `/analytics` | Violation mix and hotspot overview |
+| `/sources`, `/vehicles`, `/accounts`, `/notifications` | Officer/admin surfaces |
+
+### Live detection
+
+`/live` opens the browser camera, pushes frames to the detector over a WebSocket
+(`/api/v1/stream/detect`) and draws the returned boxes and rule verdicts on a
+canvas over the video. Tracking is frame to frame, so a vehicle keeps its id and
+its label.
+
+A frame budget is the whole design constraint here. The socket therefore runs
+only the stages that fit in one:
+
+```
+frame → vehicle detector → tracker → helmet verdict → rule engine
+```
+
+Plate detection, OCR, evidence rendering, verification and storage are deferred to
+a **capture** - a click on a vehicle - which runs the remaining stages against the
+frame you are looking at. So the live view stays responsive, and the evidence
+directory only ever holds challans somebody asked for.
+
+Two details make that work:
+
+* **Per-session tracking.** ByteTrack keeps its state on the shared model
+  predictor (`persist=True`), so two streams would overwrite each other's ids. Each
+  session gets its own IoU tracker instead (`VehicleTracker.use_model_tracker`).
+* **A cached helmet verdict.** The helmet checkpoint runs over three views of the
+  vehicle per frame, which dominates the budget, so its verdict is cached per
+  track and refreshed every few frames. Cars skip it entirely - the rule cannot
+  apply to them, and the rider count it would compute is discarded.
+
+Measured on CPU (a 1080p JPEG, `IMGSZ_MAX=960`): ~3.3 s for the first frame while
+weights load, then **~120 ms per frame, about 8 fps**. The default is 4 fps, which
+leaves headroom; `--frames` on the check script reports your machine's number.
+
+```bash
+cd backend
+python scripts/check_live_flow.py --image path/to/traffic.jpg --frames 8
+```
+
+It drives the socket exactly as the dashboard does, prints per-frame timings, and
+captures a case if the photo shows a vehicle in violation.
+
+Camera access needs a **secure context** - `https` or `localhost`. A phone hitting
+the dev server over a plain LAN IP will be refused by the browser, and the page
+says so rather than failing silently.
+
+The socket refuses a stream beyond `MAX_CONCURRENT_STREAMS` (4) with close code
+`4429` instead of queueing, and requires a token whose role is one of
+`super_admin`, `traffic_officer`, `analyst`.
+
+```bash
+cd frontend
+npm install
+cp .env.example .env.local      # set NEXT_PUBLIC_API_URL if the API is not on :8000
+npm run dev                     # http://localhost:3000
+```
+
+Sign in with `admin@traficeye.local` / `traficeye-admin` unless you changed them.
+
+```bash
+npm run typecheck
+npm run build
+```
+
+---
+
+## Current gaps
+
+Honest state of the build:
+
+* **Wrong-side and red-light detection are not implemented yet.** The rule engine
+  ships `NO_HELMET` and `TRIPLE_RIDING`; `WRONG_SIDE` and `RED_LIGHT_JUMP` need the
+  geometry and stop-line work before they can be trusted.
+* **The vehicle detector is COCO-pretrained.** On dense overhead traffic it misses
+  most vehicles; fine-tuning on local footage is the real fix. The live overlay
+  inherits this - it can only draw what the detector finds.
+* **Plate reading is limited by the plate *box*, not the OCR.** PaddleOCR reads a
+  clean Indian plate exactly, at 1.00 confidence. The bundled `plate.pt`
+  under-covers it: on a rendered `MH12DE5678` it returned a box missing the left
+  third, so OCR saw `L2DE5678`. Blame the crop before the recogniser - tighten
+  `PLATE_IMGSZ`, swap the checkpoint, or widen the crop.
+* **`verify_plate_conf` (0.60) gates the OCR's confidence, not the detector's.**
+  It used to gate the detector, which is why plates read correctly at 1.00 were
+  still `REJECTED`: the bundled `plate.pt` scores anywhere from 0.13 to 0.63 on
+  the *same* clean plate depending on crop size, so the box score is not a
+  reliable signal of identity. A located box and the format check are still
+  required, and `confidences.plate` still records the box score for review.
+* **One account, one role.** RBAC exists on the routes but account management
+  (`/accounts`) is a placeholder - there is no user table yet.
+* **`/analytics`, `/sources` and `/notifications` render placeholders.** The
+  backend has no aggregate, source-registry or delivery-log endpoints yet; the
+  screens exist so the API work has an obvious home.
+* **Live tracking is IoU, not ByteTrack.** ByteTrack keeps state on the shared
+  model predictor, so it cannot serve several concurrent streams. A busy scene
+  will therefore churn ids where ByteTrack would hold them; per-session model
+  instances are the real fix.
+* **No video upload in the dashboard.** `/api/v1/analyze/video` exists and is
+  exercised from the pipeline test console; the dashboard uploads single frames.
+* Evidence and challans live in `backend/evidence/` and SQLite
+  (`backend/database/challans/challans.db`) on the local disk. Cloud storage and
+  PostgreSQL are the deployment step, not implemented here.
+
+## License
+
+See [LICENSE](LICENSE).

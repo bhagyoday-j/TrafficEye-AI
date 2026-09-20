@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,11 @@ ADDED_COLUMNS = {
     "crop": "TEXT",
     "crop_url": "TEXT",
     "frame_url": "TEXT",
+    # Officer review workflow: a challan is only enforceable once a human
+    # approves it, so the decision and its author are part of the record.
+    "reviewed_by": "TEXT",
+    "reviewed_at": "TEXT",
+    "review_note": "TEXT",
 }
 
 
@@ -100,11 +106,11 @@ class ChallanStore:
                 INSERT INTO challans (
                     case_id, track_id, vehicle_type, plate, violation, gps, time,
                     status, proof, crop, plate_image, proof_url, crop_url, frame_url, plate_image_url,
-                    confidences, helmet, reasons
+                    confidences, helmet, reasons, reviewed_by, reviewed_at, review_note
                 ) VALUES (
                     :case_id, :track_id, :vehicle_type, :plate, :violation, :gps, :time,
                     :status, :proof, :crop, :plate_image, :proof_url, :crop_url, :frame_url, :plate_image_url,
-                    :confidences, :helmet, :reasons
+                    :confidences, :helmet, :reasons, :reviewed_by, :reviewed_at, :review_note
                 )
                 ON CONFLICT(case_id) DO UPDATE SET
                     status=excluded.status,
@@ -118,7 +124,10 @@ class ChallanStore:
                     plate_image_url=excluded.plate_image_url,
                     confidences=excluded.confidences,
                     helmet=excluded.helmet,
-                    reasons=excluded.reasons
+                    reasons=excluded.reasons,
+                    reviewed_by=excluded.reviewed_by,
+                    reviewed_at=excluded.reviewed_at,
+                    review_note=excluded.review_note
                 """,
                 payload,
             )
@@ -127,6 +136,24 @@ class ChallanStore:
         self._write_json(payload)
         self._sync_supabase(payload)
         return record
+
+    def review(self, case_id: str, decision: str, reviewer: str, note: str = "") -> dict[str, Any] | None:
+        """Approve or reject a stored challan; ``None`` when the case is unknown.
+
+        A challan is not enforceable until a human approves it, so the decision,
+        its author and its timestamp are written back onto the record rather than
+        replacing it.
+        """
+        current = self.get(case_id)
+        if current is None:
+            return None
+        current = dict(current)
+        current["status"] = "APPROVED" if decision == "approve" else "REJECTED"
+        current["reviewed_by"] = reviewer
+        current["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+        current["review_note"] = note
+        self.save(current)
+        return current
 
     # -- reads -------------------------------------------------------------
     def get(self, case_id: str) -> dict[str, Any] | None:
@@ -159,6 +186,9 @@ class ChallanStore:
     @staticmethod
     def _serialise(record: dict[str, Any]) -> dict[str, Any]:
         payload = dict(record)
+        # Columns the caller may omit (an AI-produced record has no reviewer).
+        for column in ("reviewed_by", "reviewed_at", "review_note"):
+            payload.setdefault(column, None)
         for column in JSON_COLUMNS:
             value = payload.get(column)
             payload[column] = json.dumps(value, default=str) if value is not None else None

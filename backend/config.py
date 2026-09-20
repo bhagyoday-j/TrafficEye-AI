@@ -95,6 +95,11 @@ class Settings:
     helmet_frame_scan: bool = True
 
     # --- plate detection ---------------------------------------------------
+    # Reporting floor for the classical contour fallback, which is only used when
+    # no checkpoint is installed or the checkpoint finds nothing.  A checkpoint's
+    # own box is never filtered by this: it is asked down to a much lower floor
+    # and always wins, because the heuristic scores guesses generously enough to
+    # outrank - and clear verification over - a genuine weak detection.
     plate_conf: float = 0.40
     plate_imgsz: int = 0  # 0 = use the checkpoint's own inference resolution
 
@@ -105,6 +110,11 @@ class Settings:
     # --- verification thresholds ------------------------------------------
     verify_vehicle_conf: float = 0.50
     verify_helmet_conf: float = 0.60
+    # Minimum *OCR* confidence for the plate stage - the reader's certainty about
+    # the text, not the plate detector's certainty about the box.  Deliberately so:
+    # the bundled checkpoint scores ~0.40 on a clean plate that the reader returns
+    # exactly at 0.97, so gating on the detector rejected correct reads.  A plate
+    # box must still be located, and the format check still applies.
     verify_plate_conf: float = 0.60
 
     # --- evidence ----------------------------------------------------------
@@ -130,9 +140,10 @@ class Settings:
             MODELS_DIR / "yolo11s.pt",
         )
         if vehicle_weights is None:
-            # Keep a path even when weights are missing so the error is explicit
-            # at load time rather than at construction time.
-            vehicle_weights = BASE_DIR / "yolo11n.pt"
+            # Keep a path *inside* the weights directory even when the file is
+            # missing, so the error is explicit at load time and every resolved
+            # weight still lives in one place.
+            vehicle_weights = MODELS_DIR / os.getenv("VEHICLE_WEIGHTS", "yolo11n.pt")
 
         helmet_weights = _first_existing(
             MODELS_DIR / os.getenv("HELMET_WEIGHTS", "helmet.pt"),
