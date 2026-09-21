@@ -201,9 +201,24 @@ frame → vehicle detector → tracker → helmet verdict → rule engine
 ```
 
 Plate detection, OCR, evidence rendering, verification and storage are deferred to
-a **capture** - a click on a vehicle - which runs the remaining stages against the
-frame you are looking at. So the live view stays responsive, and the evidence
-directory only ever holds challans somebody asked for.
+a **capture**, which runs the remaining stages against the frame you are looking
+at - so the live view stays responsive.
+
+A capture is triggered **automatically**: once a track holds the same violation
+for `LIVE_CONFIRM_FRAMES` frames in a row (3 by default), the plate is read and
+the challan is stored with its evidence, with no click. One challan per vehicle
+per stream, whether it was stored automatically or on request. Set
+`LIVE_AUTO_CAPTURE=0` to fall back to clicking a vehicle by hand.
+
+The confirmation count exists because a single frame is not evidence: the helmet
+verdict is cached and refreshed every few frames, and a blurred or crowded frame
+can flip it, so acting on one frame would issue challans on noise. A click on a
+vehicle still works at any time and is never blocked by the automatic path.
+
+Storing a case costs plate detection plus OCR - seconds, against a ~100 ms frame - 
+so the socket drains its queue *after* sending the overlay payload for the frame
+and announces it with a `capturing` message, which the page shows as "storing
+challan for #7". That pause in the overlay is expected, not a stall.
 
 Two details make that work:
 
@@ -216,7 +231,7 @@ Two details make that work:
   apply to them, and the rider count it would compute is discarded.
 
 Measured on CPU (a 1080p JPEG, `IMGSZ_MAX=960`): ~3.3 s for the first frame while
-weights load, then **~120 ms per frame, about 8 fps**. The default is 4 fps, which
+weights load, then **~110 ms per frame, about 9 fps**. The default is 4 fps, which
 leaves headroom; `--frames` on the check script reports your machine's number.
 
 ```bash
@@ -264,8 +279,25 @@ Honest state of the build:
 * **Plate reading is limited by the plate *box*, not the OCR.** PaddleOCR reads a
   clean Indian plate exactly, at 1.00 confidence. The bundled `plate.pt`
   under-covers it: on a rendered `MH12DE5678` it returned a box missing the left
-  third, so OCR saw `L2DE5678`. Blame the crop before the recogniser - tighten
-  `PLATE_IMGSZ`, swap the checkpoint, or widen the crop.
+  third, so OCR saw `L2DE5678`.
+
+  A capture now defends against that itself: the tight crop is read first and
+  only trusted if the reading matches the plate format; otherwise the same box is
+  retried with `PLATE_CROP_PADS` padding, and finally the whole vehicle crop is
+  read (accepted only when it matches the plate format, since a vehicle carries
+  other text - stickers, dealer names - that no box vouches for). A format-valid
+  read still costs exactly one OCR call, and if nothing validates the most
+  confident attempt is kept so the challan records what was seen.
+
+  On real 720p phone footage neither `plate.pt` nor the contour search locates a
+  plate at all, and the plate itself lands around **50x20 px** - measured on a
+  rider filling a third of a 1280x720 frame. Characters that small are below what
+  any recogniser can resolve, which is why the dashboard now asks the camera for
+  1080p (2.25x the plate pixels) and crops are enlarged to `OCR_MIN_SIDE` before
+  recognition: PaddleOCR resizes its input *down* to a limit and never up, so a
+  50 px plate otherwise reaches the recogniser at 50 px. Swapping the checkpoint
+  for a trained ANPR model, or filling the frame with the vehicle, remains the
+  real fix.
 * **`verify_plate_conf` (0.60) gates the OCR's confidence, not the detector's.**
   It used to gate the detector, which is why plates read correctly at 1.00 were
   still `REJECTED`: the bundled `plate.pt` scores anywhere from 0.13 to 0.63 on

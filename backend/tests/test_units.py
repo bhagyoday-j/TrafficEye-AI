@@ -23,7 +23,7 @@ import cv2  # noqa: E402
 
 from services.evidence_generator import MAX_WIDTH, PLATE_COLOR, EvidenceGenerator, write_image  # noqa: E402
 from services.helmet_detector import HelmetDetector  # noqa: E402
-from services.ocr import PlateOCR, clean_text, normalize_plate  # noqa: E402
+from services.ocr import OCR_MAX_ZOOM, PlateOCR, clean_text, normalize_plate, upscale_for_ocr  # noqa: E402
 from services.plate_detector import PlateDetector  # noqa: E402
 from services.storage import ChallanStore  # noqa: E402
 from services.verification import VerificationEngine  # noqa: E402
@@ -73,6 +73,36 @@ class NormalizePlateTests(unittest.TestCase):
         text, valid = normalize_plate("HELLO")
         self.assertFalse(valid)
         self.assertEqual(text, "HELLO")
+
+
+class OcrUpscaleTests(unittest.TestCase):
+    """Plates arrive far smaller than OCR can read - see ``upscale_for_ocr``.
+
+    Measured on real 720p phone footage: a rider filling a third of the frame
+    leaves a plate around 50x20 px, and PaddleOCR resizes its input down rather
+    than up, so the crop reaches the recogniser at exactly that size.
+    """
+
+    def test_small_crop_is_enlarged_without_distorting_it(self) -> None:
+        small = np.zeros((20, 50, 3), dtype=np.uint8)
+        enlarged = upscale_for_ocr(small, min_side=250)
+        self.assertEqual(max(enlarged.shape[:2]), 250)
+        self.assertAlmostEqual(enlarged.shape[1] / enlarged.shape[0], 50 / 20, places=2)
+
+    def test_large_crop_is_left_to_the_engine(self) -> None:
+        big = np.zeros((600, 900, 3), dtype=np.uint8)
+        self.assertIs(upscale_for_ocr(big, min_side=320), big)
+
+    def test_zoom_is_bounded(self) -> None:
+        tiny = np.zeros((2, 4, 3), dtype=np.uint8)
+        enlarged = upscale_for_ocr(tiny, min_side=4000)
+        self.assertLessEqual(max(enlarged.shape[:2]), int(4 * OCR_MAX_ZOOM) + 1)
+
+    def test_disabled_and_empty_inputs_are_passed_through(self) -> None:
+        small = np.zeros((20, 50, 3), dtype=np.uint8)
+        empty = np.zeros((0, 0, 3), dtype=np.uint8)
+        self.assertIs(upscale_for_ocr(small, min_side=0), small)
+        self.assertIs(upscale_for_ocr(empty, min_side=320), empty)
 
 
 class OCRFallbackTests(unittest.TestCase):

@@ -106,6 +106,12 @@ class Settings:
     # --- OCR ---------------------------------------------------------------
     ocr_engine: str = "auto"  # auto | paddleocr | easyocr | none
     ocr_min_chars: int = 6
+    #: Enlarge a crop to at least this many pixels on its longest side before
+    #: recognition. PaddleOCR scales its input *down* to its detection limit and
+    #: never up, so a plate arriving at 50 px stays 50 px and reads as noise -
+    #: this is the standard ANPR pre-step. Real plates in a 720p frame arrive
+    #: around 50x20 px, which is why it matters. 0 disables it.
+    ocr_min_side: int = 320
 
     # --- verification thresholds ------------------------------------------
     verify_vehicle_conf: float = 0.50
@@ -116,6 +122,15 @@ class Settings:
     # exactly at 0.97, so gating on the detector rejected correct reads.  A plate
     # box must still be located, and the format check still applies.
     verify_plate_conf: float = 0.60
+
+    # --- live capture ------------------------------------------------------
+    # Store a challan as soon as a violation is confirmed on the live stream,
+    # instead of waiting for someone to click the vehicle.
+    live_auto_capture: bool = True
+    #: Consecutive violating frames a track must hold before it is captured. The
+    #: helmet verdict is cached and refreshed every few frames, so a single frame
+    #: that reads as a violation is not enough to issue a challan.
+    live_confirm_frames: int = 3
 
     # --- evidence ----------------------------------------------------------
     default_gps: str = "0.000000,0.000000"
@@ -176,9 +191,13 @@ class Settings:
             plate_conf=_env_float("PLATE_CONF", 0.40),
             plate_imgsz=int(_env_float("PLATE_IMGSZ", 0)),
             ocr_engine=os.getenv("OCR_ENGINE", "auto"),
+            ocr_min_side=int(_env_float("OCR_MIN_SIDE", 320)),
             verify_vehicle_conf=_env_float("VERIFY_VEHICLE_CONF", 0.50),
             verify_helmet_conf=_env_float("VERIFY_HELMET_CONF", 0.60),
             verify_plate_conf=_env_float("VERIFY_PLATE_CONF", 0.60),
+            live_auto_capture=os.getenv("LIVE_AUTO_CAPTURE", "1").strip().lower()
+            not in ("0", "false", "no"),
+            live_confirm_frames=int(_env_float("LIVE_CONFIRM_FRAMES", 3)),
             default_gps=os.getenv("DEFAULT_GPS", "0.000000,0.000000"),
             supabase_url=os.getenv("SUPABASE_URL") or None,
             supabase_key=os.getenv("SUPABASE_KEY") or None,

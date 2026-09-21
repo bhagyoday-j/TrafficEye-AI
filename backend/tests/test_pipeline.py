@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from services.contracts import HelmetResult, OCRResult, PlateDetection, TrackedVehicle  # noqa: E402
 from services.evidence_generator import EvidenceGenerator  # noqa: E402
-from services.pipeline import TrafficViolationPipeline  # noqa: E402
+from services.pipeline import PLATE_CROP_PADS, TrafficViolationPipeline  # noqa: E402
 from services.storage import ChallanStore  # noqa: E402
 
 BIKE = TrackedVehicle(track_id=17, cls="motorcycle", confidence=0.97, bbox=(120, 80, 250, 300))
@@ -46,14 +46,21 @@ class StubHelmetDetector:
 class StubPlateDetector:
     def __init__(self, detection: PlateDetection | None) -> None:
         self.detection = detection
+        #: The ``pad`` argument of every crop request, in call order.
+        self.pads: list[float | None] = []
 
     def detect(self, crop):  # noqa: ANN001
         return self.detection
 
-    def crop_plate(self, crop, detection):  # noqa: ANN001
+    def crop_plate(self, crop, detection, pad=None):  # noqa: ANN001
         if self.detection is None:
             return None
         x1, y1, x2, y2 = detection.plate_bbox
+        if pad is not None:
+            box_w, box_h = x2 - x1, y2 - y1
+            x1, y1 = max(0, x1 - int(box_w * pad)), max(0, y1 - int(box_h * pad))
+            x2, y2 = min(crop.shape[1], x2 + int(box_w * pad)), min(crop.shape[0], y2 + int(box_h * pad))
+        self.pads.append(pad)
         return crop[y1:y2, x1:x2]
 
 
@@ -63,6 +70,22 @@ class StubOCR:
 
     def read(self, image):  # noqa: ANN001
         return self.result
+
+
+class ScriptedOCR:
+    """Returns one queued reading per call, so a retry is observable."""
+
+    def __init__(self, *readings: OCRResult) -> None:
+        self.readings = list(readings)
+        self.calls = 0
+        self.sizes: list[tuple[int, ...]] = []
+
+    def read(self, image):  # noqa: ANN001
+        self.calls += 1
+        self.sizes.append(tuple(image.shape[:2]) if image is not None else ())
+        if not self.readings:
+            return OCRResult(text="", confidence=0.0, engine="stub", valid_format=False)
+        return self.readings.pop(0)
 
 
 class PipelineTests(unittest.TestCase):
@@ -77,12 +100,19 @@ class PipelineTests(unittest.TestCase):
         self.store.close()
         self._tmp.cleanup()
 
-    def _build(self, helmet: HelmetResult, plate: PlateDetection | None, ocr: OCRResult) -> TrafficViolationPipeline:
+    def _build(
+        self,
+        helmet: HelmetResult,
+        plate: PlateDetection | None,
+        ocr: OCRResult,
+        plate_detector: "StubPlateDetector | None" = None,
+        ocr_stage=None,  # noqa: ANN001 - a stub with call counting
+    ) -> TrafficViolationPipeline:
         return TrafficViolationPipeline(
             tracker=StubTracker(),
             helmet_detector=StubHelmetDetector(helmet),
-            plate_detector=StubPlateDetector(plate),
-            ocr=StubOCR(ocr),
+            plate_detector=plate_detector or StubPlateDetector(plate),
+            ocr=ocr_stage or StubOCR(ocr),
             evidence=self.evidence,
             store=self.store,
         )
@@ -197,6 +227,131 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(stages), 8)
         self.assertEqual(stages[0]["input"], "Video Frame")
         self.assertEqual(stages[-1]["output"], "Verified Challan")
+
+    # -- plate reading (stage 5-6) -----------------------------------------
+
+    #: A plate box that clips the leading state characters - the failure mode
+    #: observed with ``models/plate.pt`` on a clean ``MH12DE5678``.
+    UNDER_COVERING_BOX = PlateDetection(plate_bbox=(30, 180, 110, 210), confidence=0.18)
+
+    def test_partial_plate_read_is_retried_wider(self) -> None:
+        """Regression: a clipped box produced a wrong-but-confident plate.
+
+        The tight crop read ``L2DE5678`` at 0.94, which fails the format check.
+        The padded retry reads the whole plate, so the challan is issued against
+        the vehicle's real number instead of being rejected.
+        """
+        detector = StubPlateDetector(self.UNDER_COVERING_BOX)
+        ocr = ScriptedOCR(
+            OCRResult(text="L2DE5678", confidence=0.94, engine="stub", valid_format=False),
+            OCRResult(text="MH12DE5678", confidence=0.96, engine="stub", valid_format=True),
+        )
+        pipeline = self._build(
+            helmet=HelmetResult(wearing=False, confidence=0.96, method="model"),
+            plate=self.UNDER_COVERING_BOX,
+            ocr=OCRResult(text="", confidence=0.0, engine="stub", valid_format=False),
+            plate_detector=detector,
+            ocr_stage=ocr,
+        )
+
+        cases = pipeline.process_frame(self.frame)
+
+        self.assertEqual(len(cases), 1)
+        self.assertEqual(cases[0]["plate"], "MH12DE5678")
+        self.assertEqual(cases[0]["status"], "VERIFIED")
+        self.assertEqual(detector.pads, [None, *PLATE_CROP_PADS])
+        self.assertEqual(ocr.calls, 2)
+
+    def test_valid_plate_read_costs_a_single_ocr_call(self) -> None:
+        detector = StubPlateDetector(self.UNDER_COVERING_BOX)
+        ocr = ScriptedOCR(OCRResult(text="MH12DE5678", confidence=0.96, engine="stub", valid_format=True))
+        pipeline = self._build(
+            helmet=HelmetResult(wearing=False, confidence=0.96, method="model"),
+            plate=self.UNDER_COVERING_BOX,
+            ocr=OCRResult(text="", confidence=0.0, engine="stub", valid_format=False),
+            plate_detector=detector,
+            ocr_stage=ocr,
+        )
+
+        cases = pipeline.process_frame(self.frame)
+
+        self.assertEqual(cases[0]["plate"], "MH12DE5678")
+        self.assertEqual(ocr.calls, 1)
+        self.assertEqual(detector.pads, [None])
+
+    def test_whole_vehicle_is_read_when_the_box_reads_nothing_usable(self) -> None:
+        """Regression: on real footage ``plate.pt`` finds nothing and the contour
+        search invents a box somewhere on the body, so the reading from it is
+        noise. The vehicle crop is read as well, and adopted only because it
+        matches the plate format."""
+        detector = StubPlateDetector(self.UNDER_COVERING_BOX)
+        ocr = ScriptedOCR(
+            OCRResult(text="GONA", confidence=0.75, engine="stub", valid_format=False),
+            OCRResult(text="B404", confidence=0.74, engine="stub", valid_format=False),
+            OCRResult(text="MH12DE5678", confidence=0.88, engine="stub", valid_format=True),
+        )
+        pipeline = self._build(
+            helmet=HelmetResult(wearing=False, confidence=0.96, method="model"),
+            plate=self.UNDER_COVERING_BOX,
+            ocr=OCRResult(text="", confidence=0.0, engine="stub", valid_format=False),
+            plate_detector=detector,
+            ocr_stage=ocr,
+        )
+
+        cases = pipeline.process_frame(self.frame)
+
+        self.assertEqual(cases[0]["plate"], "MH12DE5678")
+        self.assertEqual(cases[0]["status"], "VERIFIED")
+        # The last call was the whole vehicle crop, which is bigger than any box.
+        self.assertEqual(ocr.calls, 3)
+        self.assertGreater(ocr.sizes[-1][0], ocr.sizes[0][0])
+
+    def test_a_non_matching_whole_vehicle_read_is_not_used(self) -> None:
+        """A vehicle crop is full of other text; none of it may become the plate."""
+        detector = StubPlateDetector(self.UNDER_COVERING_BOX)
+        ocr = ScriptedOCR(
+            OCRResult(text="GONA", confidence=0.75, engine="stub", valid_format=False),
+            OCRResult(text="B404", confidence=0.74, engine="stub", valid_format=False),
+            OCRResult(text="SUPER50", confidence=0.99, engine="stub", valid_format=False),
+        )
+        pipeline = self._build(
+            helmet=HelmetResult(wearing=False, confidence=0.96, method="model"),
+            plate=self.UNDER_COVERING_BOX,
+            ocr=OCRResult(text="", confidence=0.0, engine="stub", valid_format=False),
+            plate_detector=detector,
+            ocr_stage=ocr,
+        )
+
+        cases = pipeline.process_frame(self.frame)
+
+        self.assertNotEqual(cases[0]["plate"], "SUPER50")
+        self.assertEqual(cases[0]["plate"], "GONA")
+        self.assertEqual(cases[0]["status"], "REJECTED")
+
+    def test_unreadable_plate_keeps_the_most_confident_attempt(self) -> None:
+        """Nothing validates here, so the case is rejected - but the challan still
+        records what the reader saw, which is what a reviewer has to judge."""
+        detector = StubPlateDetector(self.UNDER_COVERING_BOX)
+        ocr = ScriptedOCR(
+            OCRResult(text="MH12DE", confidence=0.40, engine="stub", valid_format=False),
+            OCRResult(text="L2DE5678", confidence=0.91, engine="stub", valid_format=False),
+            # The whole-vehicle read is invalid too, so it must not replace the
+            # better of the two box readings.
+            OCRResult(text="NUMBER", confidence=0.60, engine="stub", valid_format=False),
+        )
+        pipeline = self._build(
+            helmet=HelmetResult(wearing=False, confidence=0.96, method="model"),
+            plate=self.UNDER_COVERING_BOX,
+            ocr=OCRResult(text="", confidence=0.0, engine="stub", valid_format=False),
+            plate_detector=detector,
+            ocr_stage=ocr,
+        )
+
+        cases = pipeline.process_frame(self.frame)
+
+        self.assertEqual(cases[0]["plate"], "L2DE5678")
+        self.assertEqual(cases[0]["status"], "REJECTED")
+        self.assertEqual(ocr.calls, 3)
 
 
 if __name__ == "__main__":

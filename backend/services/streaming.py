@@ -9,9 +9,10 @@ in a frame budget:
     frame -> vehicle detector -> tracker -> helmet verdict -> rule engine
 
 Everything after that (plate, OCR, evidence, verification, storage) is deferred
-to :meth:`StreamSession.capture`, which a user triggers for one specific vehicle.
-That keeps the live view responsive *and* means the evidence directory only ever
-holds challans somebody actually asked for.
+to :meth:`StreamSession.capture` - either triggered by a user for one specific
+vehicle, or automatically once a violation has been confirmed for
+``live_confirm_frames`` frames in a row. That keeps the live view responsive and
+stops a single noisy frame from issuing a challan.
 
 Two properties matter for correctness:
 
@@ -145,6 +146,8 @@ class StreamSession:
         tracker: VehicleTracker | None = None,
         cfg: Settings | None = None,
         helmet_refresh_frames: int = 8,
+        auto_capture: bool | None = None,
+        confirm_frames: int | None = None,
     ) -> None:
         self.pipeline = pipeline or get_pipeline()
         self.cfg = cfg or self.pipeline.cfg
@@ -155,11 +158,22 @@ class StreamSession:
             use_model_tracker=False,
         )
         self.helmet_refresh_frames = max(1, int(helmet_refresh_frames))
+        self.auto_capture = bool(getattr(self.cfg, "live_auto_capture", True)) if auto_capture is None else bool(auto_capture)
+        configured = confirm_frames if confirm_frames is not None else getattr(self.cfg, "live_confirm_frames", 3)
+        self.confirm_frames = max(1, int(configured))
         self.stats = StreamStats()
         self.frame_index = 0
         self.last_frame: np.ndarray | None = None
         self._helmet: dict[int, tuple[HelmetResult, int]] = {}
         self._seen: dict[int, tuple[TrackedVehicle, int]] = {}
+        #: Consecutive violating frames per track: ``{track_id: (violation, count)}``.
+        self._streak: dict[int, tuple[str, int]] = {}
+        #: Tracks already queued for, or given, a challan this session. One case
+        #: per vehicle, whether it was stored automatically or on request.
+        self._captured: set[int] = set()
+        #: Confirmed tracks waiting for the caller to build their case, off the
+        #: frame path (a case takes far longer than a frame).
+        self._pending: list[tuple[int, str]] = []
 
     # -- lifecycle ---------------------------------------------------------
     def reset(self) -> None:
@@ -167,6 +181,9 @@ class StreamSession:
         self.tracker.reset()
         self._helmet.clear()
         self._seen.clear()
+        self._streak.clear()
+        self._captured.clear()
+        self._pending.clear()
         self.frame_index = 0
         self.last_frame = None
         self.stats = StreamStats()
@@ -195,6 +212,9 @@ class StreamSession:
             violation = events[0].violation if events else None
             if violation:
                 violations += 1
+                self._note_violation(int(vehicle.track_id), violation)
+            else:
+                self._streak.pop(int(vehicle.track_id), None)
             detections.append(
                 LiveDetection(
                     track_id=int(vehicle.track_id),
@@ -257,9 +277,43 @@ class StreamSession:
             timestamp=timestamp,
         )
         self.stats.cases_captured += 1
+        # One challan per vehicle per session, whether it was asked for or
+        # automatic: a track that already has a case is never captured again.
+        self._captured.add(int(track_id))
+        self._streak.pop(int(track_id), None)
         return record
 
+    def take_pending_captures(self) -> list[tuple[int, str]]:
+        """``(track_id, violation)`` pairs confirmed this frame, then forget them.
+
+        Returned rather than captured in place: building a case runs plate
+        detection, OCR and the evidence renderer, which is orders of magnitude
+        longer than a frame, so the socket loop does it after the overlay payload
+        has already gone out.
+        """
+        pending, self._pending = self._pending, []
+        return pending
+
     # -- internals ---------------------------------------------------------
+    def _note_violation(self, track_id: int, violation: str) -> None:
+        """Count consecutive violating frames and queue a confirmed track.
+
+        The helmet verdict is refreshed only every ``helmet_refresh_frames``, and
+        a crowded or blurred frame can flip it, so a challan is only built once
+        the same violation has held for ``confirm_frames`` frames.
+        """
+        if not self.auto_capture or track_id in self._captured:
+            return
+        previous, count = self._streak.get(track_id, (violation, 0))
+        count = count + 1 if previous == violation else 1
+        self._streak[track_id] = (violation, count)
+        if count >= self.confirm_frames:
+            # Marked here rather than when the case is stored: the queue is drained
+            # by the socket loop, and a track that was attempted must not be
+            # attempted again on the next frame.
+            self._captured.add(track_id)
+            self._pending.append((track_id, violation))
+
     def _helmet_for(self, frame: np.ndarray, vehicle: TrackedVehicle) -> HelmetResult:
         """The helmet verdict for a track, refreshed at most every N frames.
 
@@ -289,3 +343,6 @@ class StreamSession:
         for track_id in stale_tracks:
             self._seen.pop(track_id, None)
             self._helmet.pop(track_id, None)
+            # A vehicle that left and came back is judged fresh; ``_captured`` is
+            # deliberately kept, so it cannot be charged twice in one session.
+            self._streak.pop(track_id, None)

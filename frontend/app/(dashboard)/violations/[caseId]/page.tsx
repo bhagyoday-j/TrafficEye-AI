@@ -43,9 +43,9 @@ export default function ViolationDetailPage() {
           <CardContent className="space-y-3 text-sm">
             <div className="flex items-center gap-2"><FileCheck size={14} className="text-muted-foreground" /><span>Status</span><StatusBadge status={record.status} /></div>
             <div className="flex items-center gap-2"><MapPin size={14} className="text-muted-foreground" /><span>GPS</span><span className="ml-2 font-mono text-xs">{record.gps ?? "—"}</span></div>
-            <div className="flex items-center gap-2"><Clock size={14} className="text-muted-foreground" /><span>Captured</span>{formatDateTime(record.captured_at)}</div>
-            <div className="flex items-center gap-2"><span>Plate</span><span className="ml-2 font-mono">{record.plate ?? "Unreadable"}</span></div>
-            <div className="flex items-center gap-2"><span>Confidence</span>{formatConfidence(record.confidence)}</div>
+            <div className="flex items-center gap-2"><Clock size={14} className="text-muted-foreground" /><span>Captured</span><span className="ml-2">{formatDateTime(record.time)}</span></div>
+            <div className="flex items-center gap-2"><span>Plate</span><span className="ml-2 font-mono">{record.plate || "Unreadable"}</span></div>
+            <div className="flex items-center gap-2"><span>Track</span><span className="ml-2 font-mono">#{record.track_id ?? "—"}</span></div>
             {record.helmet && (
               <div className="flex items-center gap-2"><span>Helmet</span>
                 <span className="ml-2">{record.helmet.helmet ? "Wearing" : "No helmet"} · {formatConfidence(record.helmet.confidence)}</span>

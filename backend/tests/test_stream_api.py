@@ -60,6 +60,10 @@ class StreamHandshakeTests(unittest.TestCase):
         self.assertEqual(len(ready["stages"]), 8)
         self.assertIsInstance(ready["max_frame_bytes"], int)
         self.assertNotEqual(ready["helmet_refresh_frames"], 0)
+        # The page states whether a violation is stored by itself or only on a
+        # click, so both have to be on the handshake.
+        self.assertIsInstance(ready["auto_capture"], bool)
+        self.assertGreaterEqual(ready["confirm_frames"], 1)
 
     def test_analyst_may_watch_a_stream(self) -> None:
         with self.client.websocket_connect(f"{STREAM_PATH}?token={token_for('analyst')}") as socket:

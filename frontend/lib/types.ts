@@ -37,6 +37,15 @@ export type ViolationStatus =
   | "DUPLICATE"
   | "NOTIFIED";
 
+/**
+ * One stored challan, exactly as `services/contracts.EvidenceRecord.to_record()`
+ * writes it (plus the availability flags `_with_evidence_availability` adds).
+ *
+ * This mirror is deliberately literal: it used to declare `captured_at`,
+ * `confidence`, `owner` and `source_id` from the earlier six-service design,
+ * none of which this backend has ever returned - so the capture time rendered as
+ * an em dash on every case and no screen could show the evidence.
+ */
 export interface ViolationRecord {
   case_id: string;
   status: ViolationStatus;
@@ -44,44 +53,31 @@ export interface ViolationRecord {
   vehicle_type: string | null;
   plate: string | null;
   gps: string | null;
-  captured_at: string | null;
-  confidence: number | null;
+  /** Capture time, formatted by the evidence generator as `YYYY-MM-DD HH:MM`. */
+  time: string | null;
+  track_id: number | null;
+  /** Per-stage scores: vehicle, helmet, plate (box) and ocr. */
   confidences: Record<string, number>;
   helmet: { helmet: boolean; confidence: number; method: string; riders: number } | null;
   reasons: string[];
-  owner: { name: string | null; phone: string | null; email: string | null };
-  source_id: string | null;
-  source_type: string | null;
-  ingest_id: string | null;
-  track_id: number | null;
-  duplicate_of: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
   review_note: string | null;
-  created_at: string | null;
+  /** Absolute paths on the server; never rendered, kept for audit/support. */
   proof: string | null;
   crop: string | null;
-  frame: string | null;
   plate_image: string | null;
-  clip: string | null;
-  proof_url?: string | null;
-  crop_url?: string | null;
-  frame_url?: string | null;
-  plate_image_url?: string | null;
-  clip_url?: string | null;
+  /** Browser-served paths under the API's `/evidence` mount. */
+  proof_url: string | null;
+  crop_url: string | null;
+  frame_url: string | null;
+  plate_image_url: string | null;
+  /** Whether each file is actually on disk, so the UI can say "missing" rather
+   * than render a broken image. */
   proof_available?: boolean;
   crop_available?: boolean;
   frame_available?: boolean;
   plate_image_available?: boolean;
-  clip_available?: boolean;
-  evidence_artifacts?: EvidenceArtifact[];
-}
-
-export interface EvidenceArtifact {
-  kind: string;
-  path: string;
-  url: string | null;
-  sha256: string | null;
 }
 
 export interface ViolationListResponse {

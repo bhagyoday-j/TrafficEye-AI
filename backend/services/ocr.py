@@ -18,6 +18,7 @@ import logging
 import re
 from typing import Any, Callable
 
+import cv2
 import numpy as np
 
 from config import Settings, settings as default_settings
@@ -96,6 +97,36 @@ def normalize_plate(text: str, min_chars: int = 6) -> tuple[str, bool]:
         if len(candidate) == 10:
             return candidate, False
     return (variants[-1][1] if variants else cleaned), False
+
+
+#: PaddleOCR's own detector resizes its input *down* to a limit and never
+#: enlarges it, so a plate that arrives 50 px wide is recognised at 50 px. Number
+#: plates are the smallest object this pipeline reads - a rider filling a third of
+#: a 720p frame still leaves the plate around 50x20 px - so crops are enlarged
+#: before recognition. Bounded, because past a point it adds cost, not detail.
+OCR_MAX_ZOOM = 6.0
+
+
+def upscale_for_ocr(image: np.ndarray, min_side: int, max_zoom: float = OCR_MAX_ZOOM) -> np.ndarray:
+    """Enlarge ``image`` so its longest side is at least ``min_side`` pixels.
+
+    Returns the image unchanged when it is already large enough or when
+    ``min_side`` is disabled, so this can be applied unconditionally.
+    """
+    if image is None or getattr(image, "size", 0) == 0 or min_side <= 0:
+        return image
+    height, width = image.shape[:2]
+    longest = max(height, width)
+    if longest <= 0 or longest >= min_side:
+        return image
+    factor = min(min_side / float(longest), max_zoom)
+    if factor <= 1.0:
+        return image
+    return cv2.resize(
+        image,
+        (max(1, int(round(width * factor))), max(1, int(round(height * factor)))),
+        interpolation=cv2.INTER_CUBIC,
+    )
 
 
 #: PaddlePaddle 3.x runs its oneDNN path for these models through the new PIR
@@ -273,7 +304,7 @@ class PlateOCR:
             engine, reader = self._ensure_reader()
             if reader is None:
                 return OCRResult(text="", confidence=0.0, engine="unavailable", raw_text="", valid_format=False)
-            raw_text, confidence = self._run(reader, engine, plate_image)
+            raw_text, confidence = self._run(reader, engine, upscale_for_ocr(plate_image, self.cfg.ocr_min_side))
         except Exception as exc:  # pragma: no cover - engine specific failures
             logger.warning("OCR engine failed (%s); reporting an unreadable plate", exc)
             return OCRResult(text="", confidence=0.0, engine="unavailable", raw_text="", valid_format=False)

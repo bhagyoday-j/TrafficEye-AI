@@ -38,6 +38,8 @@ export interface CapturedCase {
   proof_url?: string | null;
   crop_url?: string | null;
   reasons?: string[];
+  /** True when the server stored this by itself, rather than on a click. */
+  automatic?: boolean;
 }
 
 export interface OcrStatus {
@@ -51,12 +53,17 @@ type ServerMessage =
       type: "ready";
       max_frame_bytes: number;
       helmet_refresh_frames: number;
+      /** Whether a confirmed violation is stored without a click. */
+      auto_capture: boolean;
+      /** Consecutive violating frames required before that happens. */
+      confirm_frames: number;
       stages: string[];
       role: string;
       ocr: OcrStatus;
     }
   | { type: "detections"; frame: number; detections: LiveDetection[]; stats: StreamStats }
-  | { type: "case"; track_id: number; record: CapturedCase; stats: StreamStats }
+  | { type: "capturing"; track_id: number; violation: string }
+  | { type: "case"; track_id: number; record: CapturedCase; automatic?: boolean; stats: StreamStats }
   | { type: "reset"; stats: StreamStats }
   | { type: "pong" }
   | { type: "error"; message: string; track_id?: number };
@@ -155,6 +162,13 @@ export interface LiveDetectionState {
   stages: string[];
   /** Whether plates can actually be read on the server. */
   ocr: OcrStatus | null;
+  /** Whether the server stores a confirmed violation by itself. */
+  autoCapture: boolean | null;
+  /** Consecutive violating frames the server requires before storing one. */
+  confirmFrames: number;
+  /** Set while the server is building a challan, so the page can explain the
+   *  pause: plate detection plus OCR takes seconds against a ~0.1s frame. */
+  capturing: { track_id: number; violation: string } | null;
 }
 
 export interface LiveDetectionOptions {
@@ -220,6 +234,9 @@ export function useLiveDetection({
     messageCount: 0,
     stages: [],
     ocr: null,
+    autoCapture: null,
+    confirmFrames: 0,
+    capturing: null,
   });
 
   const socketRef = useRef<WebSocket | null>(null);
@@ -358,6 +375,8 @@ export function useLiveDetection({
           status: "streaming",
           stages: message.stages,
           ocr: message.ocr ?? null,
+          autoCapture: message.auto_capture ?? false,
+          confirmFrames: message.confirm_frames ?? 0,
           error: null,
         }));
         scheduleNext();
@@ -382,18 +401,28 @@ export function useLiveDetection({
         return;
       }
 
+      if (message.type === "capturing") {
+        setState((previous) => ({
+          ...previous,
+          capturing: { track_id: message.track_id, violation: message.violation },
+        }));
+        return;
+      }
+
       if (message.type === "case") {
         setState((previous) => ({
           ...previous,
-          captured: [message.record, ...previous.captured].slice(0, 8),
+          captured: [{ ...message.record, automatic: message.automatic }, ...previous.captured].slice(0, 8),
           stats: message.stats,
+          capturing: null,
         }));
         return;
       }
 
       if (message.type === "error") {
         inFlightRef.current = false;
-        setState((previous) => ({ ...previous, error: message.message }));
+        // A capture that failed still ends the "storing challan" state.
+        setState((previous) => ({ ...previous, error: message.message, capturing: null }));
         return;
       }
 

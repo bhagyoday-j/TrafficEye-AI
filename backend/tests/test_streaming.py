@@ -357,6 +357,94 @@ class StreamCaptureTests(unittest.TestCase):
         self.assertEqual(self.session.stats.cases_captured, 2)
 
 
+class AutoCaptureTests(unittest.TestCase):
+    """A confirmed violation is stored without a click (see ``_note_violation``)."""
+
+    def setUp(self) -> None:
+        self.frame = make_frame()
+
+    def _session(self, *, wearing: bool = False, auto_capture: bool = True, confirm: int = 3) -> StreamSession:
+        self.helmet = StubHelmetDetector(wearing=wearing)
+        self.pipeline = StubPipeline(helmet=self.helmet)
+        # ``helmet_refresh_frames=1`` so each frame re-runs the stub and the
+        # consecutive-frame count can be driven exactly. The cache is otherwise
+        # the point of the stream path and is covered above.
+        return StreamSession(
+            pipeline=self.pipeline,  # type: ignore[arg-type]
+            tracker=StubTracker(),  # type: ignore[arg-type]
+            cfg=None,  # type: ignore[arg-type]
+            helmet_refresh_frames=1,
+            auto_capture=auto_capture,
+            confirm_frames=confirm,
+        )
+
+    def test_violation_is_queued_only_once_it_is_confirmed(self) -> None:
+        session = self._session(confirm=3)
+        session.process(self.frame)
+        session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [])
+
+        session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [(17, "NO_HELMET")])
+
+        # Drained once, and never queued again for the same vehicle - otherwise
+        # every third frame would store another challan for one rider.
+        for _ in range(4):
+            session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [])
+
+    def test_a_gap_in_the_violation_restarts_the_count(self) -> None:
+        """The count is of *consecutive* frames, so a flipped verdict resets it."""
+        session = self._session(confirm=3)
+        session.process(self.frame)
+        session.process(self.frame)
+        self.helmet.wearing = True  # helmet goes on for one frame
+        session.process(self.frame)
+        self.helmet.wearing = False
+        session.process(self.frame)
+        session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [])
+
+        session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [(17, "NO_HELMET")])
+
+    def test_compliant_riders_and_cars_are_never_queued(self) -> None:
+        session = self._session(wearing=True)
+        for _ in range(5):
+            session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [])
+
+        session = self._session()
+        session.tracker.vehicles = [TrackedVehicle(track_id=4, cls="car", confidence=0.95, bbox=CAR_BBOX)]
+        for _ in range(5):
+            session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [])
+
+    def test_auto_capture_can_be_switched_off(self) -> None:
+        session = self._session(auto_capture=False)
+        for _ in range(5):
+            session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [])
+
+    def test_a_manual_capture_suppresses_the_automatic_one(self) -> None:
+        """One vehicle, one challan - however it was triggered."""
+        session = self._session(confirm=3)
+        session.process(self.frame)
+        self.assertIsNotNone(session.capture(17))
+        for _ in range(4):
+            session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [])
+        self.assertEqual(self.pipeline.build_calls, [17])
+
+    def test_reset_forgets_a_partial_confirmation(self) -> None:
+        session = self._session(confirm=3)
+        session.process(self.frame)
+        session.process(self.frame)
+        session.reset()
+        session.process(self.frame)
+        self.assertEqual(session.take_pending_captures(), [])
+
+
 class LiveDetectionPayloadTests(unittest.TestCase):
     def test_to_dict_rounds_and_types_every_field(self) -> None:
         payload = LiveDetection(

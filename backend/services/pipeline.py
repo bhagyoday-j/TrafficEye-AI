@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 
 from config import Settings, settings as default_settings
-from services.contracts import EvidenceRecord, HelmetResult, TrackedVehicle, ViolationEvent
+from services.contracts import EvidenceRecord, HelmetResult, OCRResult, PlateDetection, TrackedVehicle, ViolationEvent
 from services.evidence_generator import EvidenceGenerator
 from services.helmet_detector import HelmetDetector
 from services.ocr import PlateOCR
@@ -31,6 +31,18 @@ from services.vehicle_detector import VehicleDetector, crop_region
 from services.vehicle_tracker import VehicleTracker
 from services.verification import VerificationEngine
 from services.violation_rules import ViolationRuleEngine
+
+#: Extra padding (as a fraction of the detected box) tried when the tight plate
+#: crop does not produce a usable reading.
+#:
+#: ``models/plate.pt`` under-covers on real plates - on a clean, well-lit
+#: ``MH12DE5678`` it returned a box missing the leading state characters, so OCR
+#: read ``L2DE5678`` from that crop, the format check failed and an identifiable
+#: vehicle was rejected.  The same plate read from a box padded by this fraction
+#: comes back exact, so a failing tight read is retried wider before the plate is
+#: given up on.  The tight crop is still tried first (and is usually right), so
+#: the extra read only happens when it failed.
+PLATE_CROP_PADS: tuple[float, ...] = (0.5,)
 
 #: Human-readable description of the pipeline contract (used by the API and docs).
 STAGES: list[dict[str, str]] = [
@@ -192,11 +204,7 @@ class TrafficViolationPipeline:
         """
         vehicle_crop, _ = crop_region(frame, vehicle.bbox)
         plate = self.plate_detector.detect(vehicle_crop) if vehicle_crop is not None else None
-        ocr_result = None
-        if plate is not None:
-            plate_crop = self.plate_detector.crop_plate(vehicle_crop, plate)
-            if plate_crop is not None:
-                ocr_result = self.ocr.read(plate_crop)
+        ocr_result = self._read_plate(vehicle_crop, plate) if plate is not None else None
 
         record: EvidenceRecord = self.evidence.generate(
             frame=frame,
@@ -214,6 +222,40 @@ class TrafficViolationPipeline:
         record.status = verdict.status
         record.reasons = verdict.reasons
         return self.store.save(record.to_record())
+
+    def _read_plate(self, vehicle_crop: np.ndarray, plate: PlateDetection) -> OCRResult | None:
+        """Read the plate number, retrying a wider crop if the tight one fails.
+
+        The crop is only trusted once it yields a format-valid reading, because
+        the failure that matters here is a confident *partial* read: a box that
+        clips the leading characters of the plate produces a wrong number that
+        still looks like a number.  When nothing validates, the highest
+        confidence attempt is kept so the challan records what was actually seen
+        (the verifier rejects it, and a human reviewer can see why).
+        """
+        fallback: OCRResult | None = None
+        for pad in (None, *PLATE_CROP_PADS):
+            crop = self.plate_detector.crop_plate(vehicle_crop, plate, pad)
+            if crop is None or getattr(crop, "size", 0) == 0:
+                continue
+            reading = self.ocr.read(crop)
+            if reading is None:
+                continue
+            if reading.valid_format:
+                return reading
+            if reading.text and (fallback is None or reading.confidence > fallback.confidence):
+                fallback = reading
+
+        # Last resort: the box can be in the wrong place entirely - on real
+        # footage ``plate.pt`` often finds nothing and the contour search then
+        # invents a rectangle somewhere on the body. The whole vehicle is read as
+        # well, but a reading from it is only accepted when it matches the plate
+        # format, since a vehicle crop is full of other text (stickers, adverts,
+        # a dealer name) that no box vouches for.
+        whole = self.ocr.read(vehicle_crop)
+        if whole is not None and whole.valid_format:
+            return whole
+        return fallback
 
     # -- whole video -------------------------------------------------------
     def process_video(

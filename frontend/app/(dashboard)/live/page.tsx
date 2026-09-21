@@ -10,7 +10,7 @@ import { SelectField } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FeedBack } from "@/components/ui/feedback";
 import { cn, formatConfidence } from "@/lib/utils";
-import { Video, VideoOff, Camera, X, AlertTriangle, Gauge, RefreshCw, CircleDot, Image as ImageIcon } from "lucide-react";
+import { Video, VideoOff, Camera, X, AlertTriangle, Gauge, RefreshCw, CircleDot, Image as ImageIcon, Loader2 } from "lucide-react";
 
 //: A bundled street photo. The detector only knows vehicles, so this is the quickest
 //: way to see it working before pointing a camera at actual traffic.
@@ -79,10 +79,16 @@ export default function LiveDetectionPage() {
     setCameraError(null);
     setRunning(true);
     try {
+      // Ask for the highest resolution the camera will give. The number plate is
+      // the smallest thing this pipeline reads, and at 720p a rider filling a
+      // third of the frame still leaves the plate around 50x20 px - measured on
+      // real footage, and too small for OCR to resolve. The detector's own
+      // inference size is capped independently, so a bigger frame buys plate
+      // detail without costing extra detection time.
       const stream = await navigator.mediaDevices.getUserMedia({
         video: deviceId
-          ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-          : { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+          ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+          : { facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
         audio: false,
       });
       streamRef.current = stream;
@@ -213,6 +219,14 @@ export default function LiveDetectionPage() {
               </div>
             )}
 
+            {live.capturing && (
+              <div className="absolute right-3 top-3 flex items-center gap-2 rounded-full bg-black/80 px-3 py-1 text-xs text-white">
+                <Loader2 size={12} className="animate-spin" />
+                storing {live.capturing.violation.replace(/_/g, " ").toLowerCase()} challan for
+                #{live.capturing.track_id}
+              </div>
+            )}
+
             {(running || sampleMode) && (
               <div className="absolute left-3 top-3 flex items-center gap-2 rounded-full bg-black/70 px-3 py-1 text-xs text-white">
                 <CircleDot
@@ -288,10 +302,18 @@ export default function LiveDetectionPage() {
                     </button>
                   ))
                 )}
-                {selectableDetections.length > 0 && (
+                {live.autoCapture ? (
                   <p className="text-xs text-muted-foreground">
-                    Clicking a vehicle builds the challan card: plate, OCR, evidence and verification.
+                    <strong>Auto-capture is on.</strong> Once the same violation holds for{" "}
+                    {live.confirmFrames || "a few"} frames in a row, the plate is read and the challan
+                    is stored without a click — which is why the stream pauses for a second or two.
                   </p>
+                ) : (
+                  selectableDetections.length > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Clicking a vehicle builds the challan card: plate, OCR, evidence and verification.
+                    </p>
+                  )
                 )}
               </CardContent>
             </Card>
@@ -304,7 +326,9 @@ export default function LiveDetectionPage() {
             <CardContent className="space-y-3">
               {live.captured.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  Nothing captured yet. Trigger a capture from a violating vehicle above.
+                  {live.autoCapture
+                    ? "Nothing captured yet. A violating vehicle is stored automatically as soon as one is confirmed."
+                    : "Nothing captured yet. Trigger a capture from a violating vehicle above."}
                 </p>
               ) : (
                 live.captured.map((record) => (
@@ -317,6 +341,11 @@ export default function LiveDetectionPage() {
                         <span className="text-sm">{record.violation.replace(/_/g, " ")}</span>
                         <span className="font-mono text-sm">{record.plate || "plate unreadable"}</span>
                         <StatusBadge status={record.status} />
+                        {record.automatic && (
+                          <span className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                            auto
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-3">
                         <Link

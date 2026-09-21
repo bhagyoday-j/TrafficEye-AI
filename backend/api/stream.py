@@ -143,6 +143,10 @@ async def stream_detect(
                 "type": "ready",
                 "max_frame_bytes": MAX_FRAME_BYTES,
                 "helmet_refresh_frames": session.helmet_refresh_frames,
+                # The page states whether a violation will be stored by itself or
+                # only when the operator clicks the vehicle.
+                "auto_capture": session.auto_capture,
+                "confirm_frames": session.confirm_frames,
                 "stages": [stage["stage"] for stage in TrafficViolationPipeline.describe()],
                 "role": principal.get("role"),
                 # Sent up front so the page can warn that a capture will come back
@@ -200,6 +204,7 @@ async def stream_detect(
                         "stats": session.stats.to_dict(),
                     },
                 )
+                await _auto_capture(websocket, pipeline, session, current_gps)
                 continue
 
             text = message.get("text")
@@ -249,6 +254,23 @@ async def stream_detect(
         _release_stream()
 
 
+async def _auto_capture(
+    websocket: WebSocket,
+    pipeline: TrafficViolationPipeline,
+    session: StreamSession,
+    default_gps: str | None,
+) -> None:
+    """Store a challan for every track whose violation has just been confirmed.
+
+    Runs after the overlay payload for the frame, and announces itself first:
+    a case costs seconds of plate detection and OCR against the ~0.1s frame
+    budget, so the pause is real and the page should be able to say why.
+    """
+    for track_id, violation in session.take_pending_captures():
+        await _send(websocket, {"type": "capturing", "track_id": track_id, "violation": violation})
+        await _capture_track(websocket, pipeline, session, track_id, default_gps, manual=False)
+
+
 async def _handle_capture(
     websocket: WebSocket,
     pipeline: TrafficViolationPipeline,
@@ -264,6 +286,18 @@ async def _handle_capture(
         return
 
     gps = str(command.get("gps") or default_gps or "") or None
+    await _capture_track(websocket, pipeline, session, track_id, gps, manual=True)
+
+
+async def _capture_track(
+    websocket: WebSocket,
+    pipeline: TrafficViolationPipeline,
+    session: StreamSession,
+    track_id: int,
+    gps: str | None,
+    manual: bool,
+) -> None:
+    """Build, store and report one case. Shared by the click and automatic paths."""
     try:
         record = await asyncio.to_thread(_infer, pipeline, session.capture, track_id, gps)
     except Exception:
@@ -273,23 +307,36 @@ async def _handle_capture(
 
     if record is None:
         # Honest answer for an unknown track or a compliant rider: report it
-        # rather than fabricating a case so the UI looks successful.
-        await _send(
-            websocket,
-            {
-                "type": "error",
-                "message": "nothing to capture: the vehicle is no longer tracked or is not in violation",
-                "track_id": track_id,
-            },
-        )
+        # rather than fabricating a case so the UI looks successful. An automatic
+        # attempt is only logged - nobody asked for it, so a popup would be noise.
+        if manual:
+            await _send(
+                websocket,
+                {
+                    "type": "error",
+                    "message": "nothing to capture: the vehicle is no longer tracked or is not in violation",
+                    "track_id": track_id,
+                },
+            )
+        else:
+            logger.info("auto capture skipped track %s: no longer in violation", track_id)
         return
 
+    logger.info(
+        "live stream: stored %s for track %s (%s), plate=%r status=%s",
+        record.get("case_id"),
+        track_id,
+        "automatic" if not manual else "on request",
+        record.get("plate"),
+        record.get("status"),
+    )
     await _send(
         websocket,
         {
             "type": "case",
             "track_id": track_id,
             "record": record,
+            "automatic": not manual,
             "stats": session.stats.to_dict(),
         },
     )

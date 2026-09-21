@@ -5,10 +5,12 @@ import { challanApi } from "@/lib/api";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
-import { cn, formatDateTime, formatConfidence } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
+import { assetUrl } from "@/lib/api";
 import { FileCheck, Search, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import Link from "next/link";
+import type { ViolationRecord } from "@/lib/types";
 
 const STATUS_OPTIONS = [
   { value: "", label: "All statuses" },
@@ -17,6 +19,32 @@ const STATUS_OPTIONS = [
   { value: "APPROVED", label: "Approved" },
   { value: "PENDING_REVIEW", label: "Pending review" },
 ];
+
+/**
+ * The case's evidence, shown in the list so a reviewer can triage without
+ * opening every case. The vehicle crop is preferred: it is the annotated zoom,
+ * and a vehicle a few hundred pixels wide in a 4K frame is unreadable in the
+ * full proof image.
+ */
+function ViolationThumbnail({ record }: { record: ViolationRecord }) {
+  const url = assetUrl(record.crop_url) ?? assetUrl(record.proof_url);
+  const available = record.crop_available || record.proof_available;
+  if (!available || !url) {
+    return (
+      <div className="mb-3 flex h-28 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
+        no evidence image
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt={`${record.case_id} evidence`}
+      className="mb-3 h-28 w-full rounded-lg border bg-neutral-100 object-contain"
+    />
+  );
+}
 
 export default function ViolationsPage() {
   const [filters, setFilters] = useState<{ status?: string; plate?: string }>({ status: "", plate: "" });
@@ -74,6 +102,7 @@ export default function ViolationsPage() {
           data!.records.map((record) => (
             <Link key={record.case_id} href={`/violations/${record.case_id}`} className="cursor-pointer">
               <div className="rounded-xl border bg-card p-4 shadow-sm hover:shadow-md transition-shadow">
+                <ViolationThumbnail record={record} />
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-lg font-semibold">{record.case_id}</div>
@@ -85,15 +114,10 @@ export default function ViolationsPage() {
                   <StatusBadge status={record.status} />
                 </div>
                 <div className="mt-3 flex items-center gap-3 text-sm text-muted-foreground">
-                  <span>{record.plate || "No plate"}</span>
+                  <span className="font-mono">{record.plate || "No plate"}</span>
                   {record.gps && <span className="truncate">{record.gps}</span>}
-                  <span>{formatDateTime(record.captured_at)}</span>
+                  <span>{formatDateTime(record.time)}</span>
                 </div>
-                {record.confidence != null && (
-                  <div className="mt-2 text-xs text-muted-foreground">
-                    Confidence {formatConfidence(record.confidence)}
-                  </div>
-                )}
               </div>
             </Link>
           ))

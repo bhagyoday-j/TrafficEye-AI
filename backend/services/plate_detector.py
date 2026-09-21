@@ -84,13 +84,28 @@ class PlateDetector:
                 return detection
         return self._detect_with_heuristic(vehicle_crop)
 
-    def crop_plate(self, vehicle_crop: np.ndarray, detection: PlateDetection) -> np.ndarray | None:
-        """Cut the plate image out of the vehicle crop using a detection."""
+    def crop_plate(
+        self,
+        vehicle_crop: np.ndarray,
+        detection: PlateDetection,
+        pad: float | None = None,
+    ) -> np.ndarray | None:
+        """Cut the plate image out of the vehicle crop using a detection.
+
+        ``pad=None`` keeps the tuned default margin.  A float pads both axes by
+        that fraction of the box, which is how a box that under-covers the plate
+        is widened for a retry - see :data:`services.pipeline.PLATE_CROP_PADS`.
+        """
         x1, y1, x2, y2 = detection.plate_bbox
         h, w = vehicle_crop.shape[:2]
-        # Add a small margin so OCR keeps the plate border characters.
-        pad_x = int(max(2, (x2 - x1) * 0.05))
-        pad_y = int(max(2, (y2 - y1) * 0.10))
+        box_w, box_h = x2 - x1, y2 - y1
+        if pad is None:
+            # A small margin so OCR keeps the plate border characters.
+            pad_x = int(max(2, box_w * 0.05))
+            pad_y = int(max(2, box_h * 0.10))
+        else:
+            pad_x = int(max(2, box_w * pad))
+            pad_y = int(max(2, box_h * pad))
         x1, y1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
         x2, y2 = min(w, x2 + pad_x), min(h, y2 + pad_y)
         if x2 <= x1 or y2 <= y1:
