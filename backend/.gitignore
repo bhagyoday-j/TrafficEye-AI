@@ -20,6 +20,9 @@ database/challans/*
 # Env / secrets
 .env
 
+# Runtime logs
+*.log
+
 # Vendored reference code
 third_party/
 
